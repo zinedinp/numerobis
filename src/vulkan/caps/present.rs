@@ -91,12 +91,25 @@ pub const HDR_METADATA: Spec = Spec {
     routes: &[ext(c"VK_EXT_hdr_metadata", None, &[])],
 };
 
+pub const DISPLAY_NATIVE_HDR: Spec = Spec {
+    area: AREA,
+    support: Support::UNTESTED,
+    needs: &[],
+    name: "display_native_hdr",
+    doc: "AMD FreeSync 2: the display's native colour space \
+          (ColorSpace::DisplayNativeAmd) and local dimming (needs the \
+          instance extensions VK_KHR_get_surface_capabilities2 and \
+          VK_KHR_get_physical_device_properties2)",
+    routes: &[ext(c"VK_AMD_display_native_hdr", None, &[])],
+};
+
 pub const SWAPCHAIN_COLOR_SPACE: Spec = Spec {
     area: AREA,
     support: Support::WINDOWS_TESTED,
     needs: &[],
     name: "swapchain_color_space",
     doc: "surface formats beyond sRGB non-linear: HDR10, HLG, scRGB, \
-          Display P3 (an instance extension: Instance::with_color_spaces)",
+          Display P3, BT.2020 linear (an instance extension: \
+          Instance::with_color_spaces)",
     routes: &[ext(c"VK_EXT_swapchain_colorspace", None, &[])],
 };

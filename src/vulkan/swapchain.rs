@@ -452,22 +452,33 @@ pub fn surface_format(offered: &[SurfaceFormat], encoding: Encoding) -> Option<S
         .copied()
 }
 
+/// Which formats an HDR output tries first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Precision {
+    /// 10:10:10:2, then 16-bit float.
+    #[default]
+    Bits10,
+    /// 16-bit float, then 10:10:10:2: the driver dithers to the link's
+    /// depth (12 bits and up).
+    Float16,
+}
+
 /// What the renderer writes to the swapchain: a colour space and the
 /// formats it takes, best first. [`output_format`] picks among them.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Output {
     /// sRGB non-linear: 8-bit with the encoding, then (for
     /// [`Encoding::Unorm`]) 10:10:10:2.
     Sdr(Encoding),
-    /// HDR10: the shaders write PQ (BT.2100) in BT.2020. 10:10:10:2, then
-    /// 16-bit float (still PQ values in 0..1). Give the swapchain
+    /// HDR10: the shaders write PQ (BT.2100) in BT.2020, also in 16-bit
+    /// float (PQ values in 0..1). Give the swapchain
     /// [`HdrMetadata`](super::color_space::HdrMetadata) when the plan has
     /// [`Capability::HdrMetadata`](super::Capability::HdrMetadata).
-    Hdr10,
+    Hdr10(Precision),
     /// BT.2100 HLG in BT.2020: the shaders write the HLG signal; the
-    /// display applies the OOTF for its peak. 10:10:10:2, then 16-bit
-    /// float.
-    Hlg,
+    /// display applies the OOTF for its peak.
+    Hlg(Precision),
     /// scRGB: linear BT.709 in 16-bit float, 1.0 at 80 cd/m²; above 1 is
     /// brighter than that, below 0 outside BT.709. Windows composes in it.
     ScRgb,
@@ -475,6 +486,15 @@ pub enum Output {
     /// first, then 8-bit; for [`Encoding::Srgb`] the 8-bit `_SRGB` formats
     /// (there are no 10-bit ones).
     DisplayP3(Encoding),
+    /// BT.2020 primaries, linear, in 16-bit float. The spec gives no scale;
+    /// as scRGB (and `EGL_EXT_gl_colorspace_bt2020_linear`), 1.0 is
+    /// 80 cd/m². Wayland compositors with colour management offer it.
+    Bt2020Linear,
+    /// AMD `FreeSync` 2 ("Gamma 2.2"): the display's own primaries and
+    /// range, 1.0 its peak, with the gamma 2.2 curve; the display does
+    /// nothing more. 10:10:10:2 only. Needs
+    /// [`Capability::DisplayNativeHdr`](super::Capability::DisplayNativeHdr).
+    DisplayNative,
 }
 
 impl Output {
@@ -482,10 +502,22 @@ impl Output {
     pub const fn color_space(self) -> ColorSpace {
         match self {
             Self::Sdr(_) => ColorSpace::SrgbNonlinear,
-            Self::Hdr10 => ColorSpace::Hdr10St2084,
-            Self::Hlg => ColorSpace::Hdr10Hlg,
+            Self::Hdr10(_) => ColorSpace::Hdr10St2084,
+            Self::Hlg(_) => ColorSpace::Hdr10Hlg,
             Self::ScRgb => ColorSpace::ExtendedSrgbLinear,
             Self::DisplayP3(_) => ColorSpace::DisplayP3Nonlinear,
+            Self::Bt2020Linear => ColorSpace::Bt2020Linear,
+            Self::DisplayNative => ColorSpace::DisplayNativeAmd,
+        }
+    }
+
+    /// The same output tried with `precision` first, where it has a choice.
+    #[must_use]
+    pub const fn with_precision(self, precision: Precision) -> Self {
+        match self {
+            Self::Hdr10(_) => Self::Hdr10(precision),
+            Self::Hlg(_) => Self::Hlg(precision),
+            other => other,
         }
     }
 
@@ -518,12 +550,20 @@ impl Output {
             A2R10G10B10_UNORM_PACK32,
             R16G16B16A16_SFLOAT,
         ];
+        const HDR_FLOAT: &[u32] = &[
+            R16G16B16A16_SFLOAT,
+            A2B10G10R10_UNORM_PACK32,
+            A2R10G10B10_UNORM_PACK32,
+        ];
+        const TEN: &[u32] = &[A2R10G10B10_UNORM_PACK32, A2B10G10R10_UNORM_PACK32];
         match self {
             Self::Sdr(Encoding::Srgb) | Self::DisplayP3(Encoding::Srgb) => SRGB8,
             Self::Sdr(Encoding::Unorm) => UNORM,
             Self::DisplayP3(Encoding::Unorm) => WIDE,
-            Self::Hdr10 | Self::Hlg => HDR,
-            Self::ScRgb => &[R16G16B16A16_SFLOAT],
+            Self::Hdr10(Precision::Bits10) | Self::Hlg(Precision::Bits10) => HDR,
+            Self::Hdr10(Precision::Float16) | Self::Hlg(Precision::Float16) => HDR_FLOAT,
+            Self::ScRgb | Self::Bt2020Linear => &[R16G16B16A16_SFLOAT],
+            Self::DisplayNative => TEN,
         }
     }
 }
@@ -539,16 +579,17 @@ impl Output {
 /// ```
 /// use numerobis::vulkan::color_space::ColorSpace;
 /// use numerobis::vulkan::format;
-/// use numerobis::vulkan::swapchain::{self, Encoding, Output, SurfaceFormat};
+/// use numerobis::vulkan::swapchain::{self, Encoding, Output, Precision, SurfaceFormat};
 ///
 /// let offered = [
 ///     SurfaceFormat::new(format::B8G8R8A8_UNORM),
 ///     SurfaceFormat::with(format::A2B10G10R10_UNORM_PACK32, ColorSpace::Hdr10St2084),
 ///     SurfaceFormat::with(format::R16G16B16A16_SFLOAT, ColorSpace::ExtendedSrgbLinear),
 /// ];
-/// let wishes = [Output::Hdr10, Output::ScRgb, Output::Sdr(Encoding::Unorm)];
+/// let hdr10 = Output::Hdr10(Precision::Bits10);
+/// let wishes = [hdr10, Output::ScRgb, Output::Sdr(Encoding::Unorm)];
 /// let (output, chosen) = swapchain::output_format(&offered, &wishes).unwrap();
-/// assert_eq!(output, Output::Hdr10);
+/// assert_eq!(output, hdr10);
 /// assert_eq!(chosen, offered[1]);
 /// ```
 #[must_use]
@@ -773,15 +814,31 @@ mod tests {
             w(A2B10G10R10_UNORM_PACK32, ColorSpace::DisplayP3Nonlinear),
             w(B8G8R8A8_SRGB, ColorSpace::DisplayP3Nonlinear),
         ];
+        let (hdr10, hlg) = (Output::Hdr10(Precision::Bits10), Output::Hlg(Precision::Bits10));
         // The 10-bit one before float, in its colour space only.
+        assert_eq!(output_format(&all, &[hdr10]), Some((hdr10, all[2])));
+        // Float first when asked.
+        let float = hdr10.with_precision(Precision::Float16);
+        assert_eq!(output_format(&all, &[float]), Some((float, all[3])));
+        assert_eq!(output_format(&all, &[hlg]), None);
         assert_eq!(
-            output_format(&all, &[Output::Hdr10]),
-            Some((Output::Hdr10, all[2]))
-        );
-        assert_eq!(output_format(&all, &[Output::Hlg]), None);
-        assert_eq!(
-            output_format(&all, &[Output::Hlg, Output::ScRgb]),
+            output_format(&all, &[hlg, Output::ScRgb]),
             Some((Output::ScRgb, all[4]))
+        );
+        assert_eq!(output_format(&all, &[Output::Bt2020Linear]), None);
+        let linear = [w(R16G16B16A16_SFLOAT, ColorSpace::Bt2020Linear)];
+        assert_eq!(
+            output_format(&linear, &[Output::Bt2020Linear]),
+            Some((Output::Bt2020Linear, linear[0]))
+        );
+        // FreeSync 2 takes 10 bits only.
+        let native = [
+            w(R16G16B16A16_SFLOAT, ColorSpace::DisplayNativeAmd),
+            w(A2R10G10B10_UNORM_PACK32, ColorSpace::DisplayNativeAmd),
+        ];
+        assert_eq!(
+            output_format(&native, &[Output::DisplayNative]),
+            Some((Output::DisplayNative, native[1]))
         );
         let p3 = Output::DisplayP3(Encoding::Unorm);
         assert_eq!(output_format(&all, &[p3]), Some((p3, all[5])));
@@ -790,19 +847,19 @@ mod tests {
         // Without the extension only SDR matches.
         let sdr_srgb = Output::Sdr(Encoding::Srgb);
         assert_eq!(
-            output_format(&sdr, &[Output::Hdr10, sdr_srgb]),
+            output_format(&sdr, &[hdr10, sdr_srgb]),
             Some((sdr_srgb, sdr[0]))
         );
-        assert_eq!(output_format(&sdr, &[Output::Hdr10]), None);
+        assert_eq!(output_format(&sdr, &[hdr10]), None);
         // No sRGB-encoding format for PQ.
         let srgb_pq = [w(B8G8R8A8_SRGB, ColorSpace::Hdr10St2084)];
-        assert_eq!(output_format(&srgb_pq, &[Output::Hdr10]), None);
+        assert_eq!(output_format(&srgb_pq, &[hdr10]), None);
         // Any format, in the colour space the lone entry names.
         let any_hdr = [w(UNDEFINED, ColorSpace::Hdr10St2084)];
         assert_eq!(
-            output_format(&any_hdr, &[Output::ScRgb, Output::Hdr10]),
+            output_format(&any_hdr, &[Output::ScRgb, hdr10]),
             Some((
-                Output::Hdr10,
+                hdr10,
                 w(A2B10G10R10_UNORM_PACK32, ColorSpace::Hdr10St2084)
             ))
         );

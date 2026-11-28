@@ -52,7 +52,7 @@ mod win {
     use numerobis::vulkan::color_space::{ColorSpace, HdrMetadata};
     use numerobis::vulkan::format;
     use numerobis::vulkan::swapchain::{
-        self, Encoding, Extent, Output, SurfaceCapabilities, SurfaceFormat,
+        self, Encoding, Extent, Output, Precision, SurfaceCapabilities, SurfaceFormat,
     };
     use numerobis::vulkan::{ApiVersion, Capability, DeviceInfo, Instance, Offer, Probe};
 
@@ -642,10 +642,10 @@ mod win {
         let sdr = Output::Sdr(Encoding::Unorm);
         match mode {
             "scrgb" => vec![Output::ScRgb, sdr],
-            "hlg" => vec![Output::Hlg, sdr],
+            "hlg" => vec![Output::Hlg(Precision::Bits10), sdr],
             "p3" => vec![Output::DisplayP3(Encoding::Unorm), sdr],
             "sdr" => vec![sdr],
-            _ => vec![Output::Hdr10, sdr],
+            _ => vec![Output::Hdr10(Precision::Bits10), sdr],
         }
     }
 

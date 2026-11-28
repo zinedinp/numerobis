@@ -233,6 +233,7 @@ capabilities! {
     PresentWait2 => present::PRESENT_WAIT2,
     HdrMetadata => present::HDR_METADATA,
     SwapchainColorSpace => present::SWAPCHAIN_COLOR_SPACE,
+    DisplayNativeHdr => present::DISPLAY_NATIVE_HDR,
     // Interop.
     ExternalMemoryFd => interop::EXTERNAL_MEMORY_FD,
     DmaBuf => interop::DMA_BUF,
