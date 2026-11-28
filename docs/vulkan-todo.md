@@ -6,11 +6,6 @@ layer on top of it that would make the host's Vulkan code safe without
 costing it speed. Code marks each spot with `// TODO(vulkan): <short>` and
 links here.
 
-Melon is on 0.5.6: its byte views are `elem::as_bytes`, its buffers and
-images take their memory types from `Memory::types_for`, its textures share
-`alloc::Block`s (575 live allocations down to 63 in its bench), and its
-swapchains take `swapchain`'s and `format::depth`'s choices.
-
 ## Colour
 
 - **What the display makes of it.** `examples/hdr_probe` presents HDR10
@@ -79,18 +74,5 @@ the comfort Vulkan compute backend can't use the layer and keeps its own
 `unsafe` in numerobis; a change touching both takes two releases and two
 PRs.
 
-### Open
-
-What majestix needs on its own side is in its `TODO.md`; here what
-touches numerobis:
-
-- **Generated wrappers for the remaining calls** (step 4):
-  `scripts/gen-vulkan.py` writes them into majestix's `src/generated.rs`
-  from the same `vk.xml` pass (each command's parent handle and its
-  `externsync` parameters). Melon moves to them module by module (`gfx`
-  first, then `renderer`) and drops its `unsafe` blocks as it goes.
-- **Timeline semaphores**, routed by the plan like the barriers: majestix
-  has binary semaphores and fences only.
-- **Image layouts between passes** stay the host's job (correctness, not
-  memory safety); a declarative pass list (which pass reads and writes
-  what) could derive them later.
+What is still open for majestix-vk and Melon is tracked in Melon's
+`TODO.md`.

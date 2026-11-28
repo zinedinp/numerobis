@@ -25,7 +25,8 @@
 use keinbonus::cicp::{
     Cicp, ColourPrimaries as P, MatrixCoefficients, TransferCharacteristics as T,
 };
-use keinbonus::hdr::formats::Hdr10;
+use keinbonus::hdr::formats::{Hdr10, MasteringDisplay};
+use keinbonus::primaries::Chromaticities;
 
 /// The RGB `DXGI_COLOR_SPACE_TYPE` values: what a swap chain takes. The
 /// YCbCr ones (video surfaces) aren't listed yet.
@@ -135,6 +136,84 @@ impl From<&Hdr10> for HdrMetadataHdr10 {
     }
 }
 
+/// `DXGI_OUTPUT_DESC1`, as `IDXGIOutput6::GetDesc1` fills it: what a
+/// display output says about its colour (the OS's colour space for it, its
+/// primaries and luminances, from the display's EDID or an override).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct OutputDesc1 {
+    /// The adapter output's device name (`\\.\DISPLAY1`), UTF-16, NUL-terminated.
+    pub device_name: [u16; 32],
+    /// `RECT`: left, top, right, bottom.
+    pub desktop_coordinates: [i32; 4],
+    pub attached_to_desktop: i32,
+    /// `DXGI_MODE_ROTATION`.
+    pub rotation: u32,
+    /// `HMONITOR`.
+    pub monitor: usize,
+    pub bits_per_color: u32,
+    /// `DXGI_COLOR_SPACE_TYPE`: [`space::RGB_FULL_G2084_NONE_P2020`] while
+    /// the OS runs the output in HDR.
+    pub color_space: u32,
+    /// x, y.
+    pub red_primary: [f32; 2],
+    pub green_primary: [f32; 2],
+    pub blue_primary: [f32; 2],
+    pub white_point: [f32; 2],
+    /// cd/m².
+    pub min_luminance: f32,
+    pub max_luminance: f32,
+    pub max_full_frame_luminance: f32,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<OutputDesc1>() == 152);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<OutputDesc1>() == 144);
+
+impl OutputDesc1 {
+    /// [`device_name`](Self::device_name) up to its NUL.
+    #[must_use]
+    pub fn name(&self) -> String {
+        let end = self.device_name.iter().position(|&c| c == 0).unwrap_or(32);
+        String::from_utf16_lossy(&self.device_name[..end])
+    }
+
+    /// Whether the OS runs the output in HDR (PQ in BT.2020).
+    #[must_use]
+    pub const fn hdr(&self) -> bool {
+        self.color_space == space::RGB_FULL_G2084_NONE_P2020
+    }
+
+    /// The output's colour space as H.273, where [`cicp`] knows it.
+    #[must_use]
+    pub const fn cicp(&self) -> Option<Cicp> {
+        cicp(self.color_space)
+    }
+
+    /// Its primaries and white.
+    #[must_use]
+    pub fn chromaticities(&self) -> Chromaticities {
+        let xy = |c: [f32; 2]| keinbonus::primaries::xy(f64::from(c[0]), f64::from(c[1]));
+        Chromaticities {
+            red: xy(self.red_primary),
+            green: xy(self.green_primary),
+            blue: xy(self.blue_primary),
+            white: xy(self.white_point),
+        }
+    }
+
+    /// The display as ST 2086 describes one: primaries, peak and black.
+    #[must_use]
+    pub fn mastering(&self) -> MasteringDisplay {
+        MasteringDisplay {
+            primaries: self.chromaticities(),
+            max_luminance: f64::from(self.max_luminance),
+            min_luminance: f64::from(self.min_luminance),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use keinbonus::hdr::{ContentLight, MasteringDisplay};
@@ -179,5 +258,33 @@ mod tests {
             (d.max_content_light_level, d.max_frame_average_light_level),
             (2000, 500)
         );
+    }
+
+    #[test]
+    fn an_hdr_outputs_description_decodes() {
+        let mut name = [0u16; 32];
+        for (slot, c) in name.iter_mut().zip("\\\\.\\DISPLAY1".encode_utf16()) {
+            *slot = c;
+        }
+        let desc = OutputDesc1 {
+            device_name: name,
+            bits_per_color: 10,
+            color_space: space::RGB_FULL_G2084_NONE_P2020,
+            red_primary: [0.68, 0.32],
+            green_primary: [0.265, 0.69],
+            blue_primary: [0.15, 0.06],
+            white_point: [0.3127, 0.329],
+            min_luminance: 0.05,
+            max_luminance: 1015.0,
+            max_full_frame_luminance: 600.0,
+            ..OutputDesc1::default()
+        };
+        assert_eq!(desc.name(), "\\\\.\\DISPLAY1");
+        assert!(desc.hdr());
+        assert_eq!(desc.cicp().map(|c| c.transfer), Some(T::Pq));
+        let m = desc.mastering();
+        assert_eq!(m.max_luminance, 1015.0);
+        assert!((m.primaries.red.x - 0.68).abs() < 1e-6);
+        assert!(!OutputDesc1::default().hdr());
     }
 }
