@@ -216,6 +216,7 @@ capabilities! {
     TextureCompressionAstcLdr => render::TEXTURE_COMPRESSION_ASTC_LDR,
     TextureCompressionAstcHdr => render::TEXTURE_COMPRESSION_ASTC_HDR,
     FillModeNonSolid => render::FILL_MODE_NON_SOLID,
+    IndependentBlend => render::INDEPENDENT_BLEND,
     DepthClamp => render::DEPTH_CLAMP,
     WideLines => render::WIDE_LINES,
     DepthBounds => render::DEPTH_BOUNDS,

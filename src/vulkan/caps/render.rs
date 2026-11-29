@@ -97,6 +97,15 @@ pub const FILL_MODE_NON_SOLID: Spec = Spec {
     routes: &[core10(&["fillModeNonSolid"])],
 };
 
+pub const INDEPENDENT_BLEND: Spec = Spec {
+    area: AREA,
+    support: Support::TESTED,
+    needs: &[],
+    name: "independent_blend",
+    doc: "a blend state per colour attachment (attachments a draw leaves alone)",
+    routes: &[core10(&["independentBlend"])],
+};
+
 pub const DEPTH_CLAMP: Spec = Spec {
     area: AREA,
     support: Support::TESTED,
