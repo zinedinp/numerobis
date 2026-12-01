@@ -71,7 +71,7 @@ pub mod swapchain;
 
 pub use crate::platform::{Os, Status, Support};
 pub use caps::{Area, Capability, Route};
-pub use device::{DeviceInfo, DeviceType, Quirk, rank};
+pub use device::{DeviceInfo, DeviceType, DriverId, Quirk, rank};
 pub use features::Chain;
 pub use memory::{BudgetCache, Memory, MemoryQuery};
 pub use plan::{BitError, DeviceChain, FeatureQuery, Offer, Outcome, Plan, Probe, Skip, Verdict};

@@ -57,6 +57,29 @@ impl DeviceType {
     }
 }
 
+/// `VkDriverId`: which driver answers for the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DriverId(pub u32);
+
+impl DriverId {
+    pub const QUALCOMM_PROPRIETARY: Self = Self(8);
+    pub const MOLTENVK: Self = Self(14);
+    pub const MESA_TURNIP: Self = Self(18);
+    pub const MESA_VENUS: Self = Self(22);
+    pub const MESA_DOZEN: Self = Self(23);
+    pub const MESA_KOSMICKRISP: Self = Self(28);
+
+    /// A driver over another graphics API or another machine's driver:
+    /// Dozen (D3D12), Venus (a VM's host), `MoltenVK` and `KosmicKrisp` (Metal).
+    #[must_use]
+    pub const fn is_layered(self) -> bool {
+        matches!(
+            self,
+            Self::MOLTENVK | Self::MESA_VENUS | Self::MESA_DOZEN | Self::MESA_KOSMICKRISP
+        )
+    }
+}
+
 /// What a device says about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceInfo {
@@ -73,6 +96,11 @@ pub struct DeviceInfo {
     pub driver_name: Option<String>,
     /// `VkPhysicalDeviceDriverProperties::driverInfo`.
     pub driver_info: Option<String>,
+    /// `VkPhysicalDeviceDriverProperties::driverID`.
+    pub driver_id: Option<DriverId>,
+    /// `VkPhysicalDeviceIDProperties::deviceLUID` (1.1, Windows): the
+    /// adapter, the same for every driver that runs on it.
+    pub luid: Option<[u8; 8]>,
     /// From `VK_EXT_pci_bus_info`; matches
     /// [`pci::bar::Gpu::address`](crate::pci::bar::Gpu::address).
     pub pci: Option<PciAddress>,
@@ -100,6 +128,8 @@ impl DeviceInfo {
             name: c_string(&b[DEVICE_NAME..DEVICE_NAME + NAME_LEN]),
             driver_name: None,
             driver_info: None,
+            driver_id: None,
+            luid: None,
             pci: None,
         })
     }
@@ -135,6 +165,14 @@ impl DeviceInfo {
     #[must_use]
     pub fn bar(&self) -> Option<&'static pci::bar::Gpu> {
         pci::bar::find(self.vendor_id, self.device_id, self.pci)
+    }
+
+    /// The `SoC` or APU this device belongs to, from the
+    /// [`crate::soc`] catalogue: by the ids, then by the device name (Apple
+    /// and the Snapdragon X2, whose ids the catalogue doesn't hold).
+    #[must_use]
+    pub fn soc(&self) -> Option<&'static crate::soc::Soc> {
+        crate::soc::find(self.vendor_id, self.device_id, Some(&self.name))
     }
 
     /// The driver version as the vendor counts it on `os`.
@@ -258,6 +296,18 @@ struct RawDriver {
     conformance: [u8; 4],
 }
 
+/// `VkPhysicalDeviceIDProperties`.
+#[repr(C)]
+struct RawId {
+    s_type: i32,
+    p_next: *mut c_void,
+    device_uuid: [u8; 16],
+    driver_uuid: [u8; 16],
+    luid: [u8; 8],
+    node_mask: u32,
+    luid_valid: u32,
+}
+
 /// `VkPhysicalDevicePCIBusInfoPropertiesEXT`.
 #[repr(C)]
 struct RawPciBusInfo {
@@ -283,12 +333,14 @@ const _: () = assert!(std::mem::offset_of!(RawProperties2, properties) == super:
 const _: () = assert!(size_of::<RawDriver>() == super::HEADER + 4 + 2 * NAME_LEN + 4);
 const _: () = assert!(size_of::<RawPciBusInfo>() == super::HEADER + 16);
 const _: () = assert!(size_of::<RawSubgroup>() == super::HEADER + 16);
+const _: () = assert!(size_of::<RawId>() == super::HEADER + 48);
 
 /// Which structs the properties chain carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PropertyChain {
-    /// `VkPhysicalDeviceSubgroupProperties` (core 1.1).
-    pub subgroup: bool,
+    /// The core 1.1 structs: `VkPhysicalDeviceSubgroupProperties` and
+    /// `VkPhysicalDeviceIDProperties`.
+    pub core11: bool,
     /// `VkPhysicalDeviceDriverProperties` (1.2 or `VK_KHR_driver_properties`).
     pub driver: bool,
     /// `VkPhysicalDevicePCIBusInfoPropertiesEXT` (`VK_EXT_pci_bus_info`).
@@ -301,6 +353,7 @@ pub(crate) struct PropertiesQuery {
     subgroup: RawSubgroup,
     driver: RawDriver,
     pci: RawPciBusInfo,
+    id: RawId,
 }
 
 impl PropertiesQuery {
@@ -337,12 +390,25 @@ impl PropertiesQuery {
                 device: u32::MAX,
                 function: u32::MAX,
             },
+            id: RawId {
+                s_type: s_type::ID_PROPERTIES,
+                p_next: null,
+                device_uuid: [0; 16],
+                driver_uuid: [0; 16],
+                luid: [0; 8],
+                node_mask: 0,
+                luid_valid: 0,
+            },
         })
     }
 
     /// Links the structs `chain` asks for and returns the head.
     pub(crate) fn link(&mut self, chain: PropertyChain) -> *mut c_void {
         let mut next: *mut c_void = std::ptr::null_mut();
+        if chain.core11 {
+            self.id.p_next = next;
+            next = std::ptr::from_mut(&mut self.id).cast();
+        }
         if chain.pci {
             self.pci.p_next = next;
             next = std::ptr::from_mut(&mut self.pci).cast();
@@ -351,7 +417,7 @@ impl PropertiesQuery {
             self.driver.p_next = next;
             next = std::ptr::from_mut(&mut self.driver).cast();
         }
-        if chain.subgroup {
+        if chain.core11 {
             self.subgroup.p_next = next;
             next = std::ptr::from_mut(&mut self.subgroup).cast();
         }
@@ -380,6 +446,10 @@ impl PropertiesQuery {
         if self.driver.driver_id != 0 {
             info.driver_name = Some(c_string(&self.driver.name));
             info.driver_info = Some(c_string(&self.driver.info));
+            info.driver_id = Some(DriverId(self.driver.driver_id));
+        }
+        if self.id.luid_valid != 0 {
+            info.luid = Some(self.id.luid);
         }
         let p = &self.pci;
         if p.domain != u32::MAX {
@@ -414,6 +484,8 @@ mod tests {
             name: "Intel(R) Arc(TM) B580 Graphics".into(),
             driver_name: Some("Intel Corporation".into()),
             driver_info: None,
+            driver_id: Some(DriverId(5)),
+            luid: None,
             pci: Some("0000:03:00.0".parse().unwrap()),
         }
     }
@@ -427,6 +499,14 @@ mod tests {
             "Intel(R) Arc(TM) B580 Graphics, discrete, Intel Xe2-HPG [8086:e20b] at 0000:03:00.0, \
              driver 101.9175 (Intel Corporation)"
         );
+    }
+
+    #[test]
+    fn layered_drivers_are_named() {
+        assert!(DriverId::MESA_DOZEN.is_layered());
+        assert!(DriverId::MESA_VENUS.is_layered());
+        assert!(!DriverId::QUALCOMM_PROPRIETARY.is_layered());
+        assert!(!DriverId::MESA_TURNIP.is_layered());
     }
 
     #[test]
@@ -461,7 +541,7 @@ mod tests {
         let mut q = PropertiesQuery::new();
         assert!(q.device().is_none());
         let all = PropertyChain {
-            subgroup: true,
+            core11: true,
             driver: true,
             pci: true,
         };
@@ -490,8 +570,11 @@ mod tests {
                 .copy_from(b"Intel".as_ptr(), 5);
             let pci = (*drv).p_next.cast::<RawPciBusInfo>();
             assert_eq!((*pci).s_type, s_type::PCI_BUS_INFO_PROPERTIES);
-            assert!((*pci).p_next.is_null());
             ((*pci).domain, (*pci).bus, (*pci).device, (*pci).function) = (0, 3, 0, 0);
+            let id = (*pci).p_next.cast::<RawId>();
+            assert_eq!((*id).s_type, s_type::ID_PROPERTIES);
+            assert!((*id).p_next.is_null());
+            ((*id).luid, (*id).luid_valid) = ([1, 2, 3, 4, 5, 6, 7, 8], 1);
         }
         let d = q.device().expect("filled");
         assert_eq!(
@@ -499,6 +582,8 @@ mod tests {
             ("Arc", DeviceType::DiscreteGpu)
         );
         assert_eq!(d.driver_name.as_deref(), Some("Intel"));
+        assert_eq!(d.driver_id, Some(DriverId(5)));
+        assert_eq!(d.luid, Some([1, 2, 3, 4, 5, 6, 7, 8]));
         assert_eq!(
             d.pci.map(|a| a.to_string()).as_deref(),
             Some("0000:03:00.0")
@@ -506,7 +591,7 @@ mod tests {
         assert_eq!(q.subgroup().map(|s| s.size), Some(32));
         // A 1.0 device gets the bare head.
         let none = PropertyChain {
-            subgroup: false,
+            core11: false,
             driver: false,
             pci: false,
         };

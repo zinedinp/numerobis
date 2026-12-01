@@ -1865,6 +1865,8 @@ pub(crate) mod s_type {
     pub const DRIVER_PROPERTIES: i32 = 1_000_196_000;
     /// `VkPhysicalDevicePCIBusInfoPropertiesEXT`.
     pub const PCI_BUS_INFO_PROPERTIES: i32 = 1_000_212_000;
+    /// `VkPhysicalDeviceIDProperties`.
+    pub const ID_PROPERTIES: i32 = 1_000_071_004;
     /// `VkPhysicalDeviceMemoryProperties2`.
     pub const MEMORY_PROPERTIES_2: i32 = 1_000_059_006;
     /// `VkPhysicalDeviceMemoryBudgetPropertiesEXT`.

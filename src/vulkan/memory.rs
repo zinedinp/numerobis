@@ -264,18 +264,23 @@ impl Memory {
         vram > 0 && self.cpu_visible_vram() >= vram
     }
 
-    /// Whether every device-local type is also host visible: one memory for
-    /// CPU and GPU (Apple, Intel and llvmpipe). RADV keeps a device-local
-    /// type without host visibility on AMD APUs too, so this alone misses
+    /// Whether CPU and GPU share one memory: every type lives on a
+    /// device-local heap and the CPU maps one of them (Apple, Intel,
+    /// llvmpipe, Qualcomm's Adreno). Protected and lazily allocated types
+    /// don't count. RADV keeps a host heap on AMD APUs, so this misses
     /// them; [`summary`](Self::summary) takes the device type for that.
     #[must_use]
     pub fn is_unified(&self) -> bool {
-        let mut local = self
+        let mut usable = self
             .types
             .iter()
-            .filter(|t| t.has(flags::DEVICE_LOCAL))
+            .filter(|t| t.flags & (flags::PROTECTED | flags::LAZILY_ALLOCATED) == 0)
             .peekable();
-        local.peek().is_some() && local.all(|t| t.has(flags::HOST_VISIBLE))
+        usable.peek().is_some()
+            && usable
+                .clone()
+                .all(|t| self.heaps.get(t.heap).is_some_and(|h| h.device_local))
+            && usable.any(|t| t.has(flags::DEVICE_LOCAL | flags::HOST_VISIBLE))
     }
 
     /// What the process may still allocate in VRAM now: budget minus usage
@@ -504,6 +509,28 @@ mod tests {
         assert!(igpu.is_unified());
         assert!(igpu.full_cpu_access());
         assert_eq!(igpu.to_string(), "16 GiB unified");
+    }
+
+    #[test]
+    fn adreno_x1_is_unified_beside_device_only_and_lazy_types() {
+        // The Adreno X1-85 on Windows (gpuinfo, driver 512.827): device-only,
+        // cached, coherent, lazily allocated and protected types.
+        let cached = flags::HOST_VISIBLE | flags::HOST_CACHED;
+        let x1 = memory(
+            &[(16_900_000_000, true), (4 << 30, true)],
+            &[
+                (DL, 0),
+                (DL, 0),
+                (DL | cached, 0),
+                (DL | HV, 0),
+                (DL | HV | flags::HOST_CACHED, 0),
+                (DL | flags::LAZILY_ALLOCATED, 0),
+                (DL | flags::PROTECTED, 1),
+            ],
+        );
+        assert!(x1.is_unified());
+        assert!(x1.full_cpu_access());
+        assert_eq!(x1.to_string(), "15.74 GiB unified");
     }
 
     #[test]

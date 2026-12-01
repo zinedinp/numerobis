@@ -82,7 +82,9 @@ pub mod mock;
 pub mod ops;
 pub mod pci;
 pub mod platform;
+pub mod ram;
 pub mod runtime;
+pub mod soc;
 pub mod tiers;
 #[cfg(feature = "vulkan")]
 pub mod vulkan;

@@ -356,7 +356,7 @@ impl Engine {
                 Some(g) => Some(Self::Tensix(g)),
                 None => None,
             },
-            Architecture::Unknown => None,
+            Architecture::Adreno(_) | Architecture::Unknown => None,
         }
     }
 
@@ -367,7 +367,9 @@ impl Engine {
     #[must_use]
     pub const fn known_absent(gpu: Gpu) -> bool {
         match gpu.architecture {
-            Architecture::Unknown | Architecture::Amd(crate::pci::AmdArch::Cdna) => false,
+            Architecture::Unknown
+            | Architecture::Adreno(_)
+            | Architecture::Amd(crate::pci::AmdArch::Cdna) => false,
             _ => Self::from_gpu(gpu).is_none(),
         }
     }

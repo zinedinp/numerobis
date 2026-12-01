@@ -905,10 +905,12 @@ fn the_properties_query_carries_the_subgroup_properties() {
         assert_eq!((*head).s_type, 1_000_059_001);
         let sub = (*head).p_next.cast::<RawSubgroup>();
         assert_eq!((*sub).s_type, 1_000_094_000);
-        // At 1.3 the driver properties follow, and nothing after them.
+        // At 1.3 the driver properties follow, then the ids, and nothing after them.
         let driver = (*sub).p_next.cast::<Raw>();
         assert_eq!((*driver).s_type, 1_000_196_000);
-        assert!((*driver).p_next.is_null());
+        let id = (*driver).p_next.cast::<Raw>();
+        assert_eq!((*id).s_type, 1_000_071_004);
+        assert!((*id).p_next.is_null());
         (*sub).size = 64;
         (*sub).stages = stage::COMPUTE;
         (*sub).operations = sg::BASIC | sg::BALLOT;

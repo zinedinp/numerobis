@@ -102,6 +102,7 @@ PROPERTIES = [
     ("SUBGROUP_PROPERTIES", "VkPhysicalDeviceSubgroupProperties"),
     ("DRIVER_PROPERTIES", "VkPhysicalDeviceDriverProperties"),
     ("PCI_BUS_INFO_PROPERTIES", "VkPhysicalDevicePCIBusInfoPropertiesEXT"),
+    ("ID_PROPERTIES", "VkPhysicalDeviceIDProperties"),
     ("MEMORY_PROPERTIES_2", "VkPhysicalDeviceMemoryProperties2"),
     ("MEMORY_BUDGET_PROPERTIES", "VkPhysicalDeviceMemoryBudgetPropertiesEXT"),
     ("QUEUE_FAMILY_PROPERTIES_2", "VkQueueFamilyProperties2"),

@@ -638,18 +638,22 @@ fn main() {
             // The PCI side of the same card.
             match (info.bar(), plan.memory()) {
                 (Some(gpu), Some(memory)) => println!(
-                    "  pci::bar: {}\n  CPU-visible VRAM: Vulkan {}, {} {}",
+                    "  pci::bar: {}\n  CPU-visible VRAM: Vulkan {}, {} {}\n  uploads: {}",
                     gpu.to_string().replace('\n', "\n  "),
                     bytes(memory.cpu_visible_vram()),
-                    // An integrated GPU's carve-out isn't behind its BAR.
-                    if gpu.is_integrated() {
-                        "carve-out"
+                    // A GPU sharing system RAM isn't reached through its BAR.
+                    if gpu.shares_system_ram() {
+                        "shared system RAM"
                     } else {
                         "PCI aperture"
                     },
-                    gpu.cpu_visible().map_or_else(|| "unknown".into(), bytes)
+                    gpu.cpu_visible().map_or_else(|| "unknown".into(), bytes),
+                    gpu.upload_path()
                 ),
-                (None, _) => println!("  pci::bar: no PCI device matches (not a PCI GPU?)"),
+                (None, _) => match info.soc() {
+                    Some(soc) => println!("  pci::bar: not found; the catalogue says {soc}"),
+                    None => println!("  pci::bar: no PCI or SoC device matches"),
+                },
                 (_, None) => println!("  memory properties not read"),
             }
 

@@ -546,14 +546,15 @@ impl Probe {
     /// A `VkPhysicalDeviceProperties2*` for `vkGetPhysicalDeviceProperties2`
     /// (or its `KHR` twin, as [`query`](Self::query) says). Behind it, where
     /// the device has them: `VkPhysicalDeviceSubgroupProperties` (1.1),
-    /// `VkPhysicalDeviceDriverProperties` (1.2 or `VK_KHR_driver_properties`)
-    /// and `VkPhysicalDevicePCIBusInfoPropertiesEXT`. [`plan`](Self::plan)
+    /// `VkPhysicalDeviceDriverProperties` (1.2 or `VK_KHR_driver_properties`),
+    /// `VkPhysicalDevicePCIBusInfoPropertiesEXT` and
+    /// `VkPhysicalDeviceIDProperties` (1.1). [`plan`](Self::plan)
     /// reads the subgroup properties and the [`DeviceInfo`] from it. Valid
     /// until the probe is used again or dropped.
     pub fn properties2(&mut self) -> *mut c_void {
         let api = self.offer.api();
         let chain = PropertyChain {
-            subgroup: api >= ApiVersion::V1_1,
+            core11: api >= ApiVersion::V1_1,
             driver: api >= ApiVersion::V1_2 || self.offer.offers(device::DRIVER_PROPERTIES),
             pci: self.offer.offers(device::PCI_BUS_INFO),
         };

@@ -814,7 +814,10 @@ mod tests {
             w(A2B10G10R10_UNORM_PACK32, ColorSpace::DisplayP3Nonlinear),
             w(B8G8R8A8_SRGB, ColorSpace::DisplayP3Nonlinear),
         ];
-        let (hdr10, hlg) = (Output::Hdr10(Precision::Bits10), Output::Hlg(Precision::Bits10));
+        let (hdr10, hlg) = (
+            Output::Hdr10(Precision::Bits10),
+            Output::Hlg(Precision::Bits10),
+        );
         // The 10-bit one before float, in its colour space only.
         assert_eq!(output_format(&all, &[hdr10]), Some((hdr10, all[2])));
         // Float first when asked.
@@ -858,10 +861,7 @@ mod tests {
         let any_hdr = [w(UNDEFINED, ColorSpace::Hdr10St2084)];
         assert_eq!(
             output_format(&any_hdr, &[Output::ScRgb, hdr10]),
-            Some((
-                hdr10,
-                w(A2B10G10R10_UNORM_PACK32, ColorSpace::Hdr10St2084)
-            ))
+            Some((hdr10, w(A2B10G10R10_UNORM_PACK32, ColorSpace::Hdr10St2084)))
         );
         assert_eq!(all[2].space(), Some(ColorSpace::Hdr10St2084));
         let unknown = SurfaceFormat {
