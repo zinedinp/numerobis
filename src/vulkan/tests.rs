@@ -1161,9 +1161,16 @@ fn device_and_memory_flow_into_the_plan_and_the_ranking() {
     unsafe { write_properties(&mut integrated, 1, 0x8086, 0xA780, b"UHD 770\0") };
     let integrated = integrated.plan();
     let unknown = Probe::new(Offer::new(V::V1_3, V::V1_3, []), &caps).plan();
-    let plans = [integrated, discrete, unknown];
-    // Discrete first although it grants less; the unknown device has nothing.
-    assert_eq!(rank(&plans, &[Capability::DynamicRendering]), [1, 0]);
+    // Dozen: a discrete GPU through D3D12, behind the native drivers.
+    let mut layered = Probe::new(Offer::new(V::V1_3, V::V1_3, []).with_os(Os::Windows), &caps);
+    fill(&mut layered, &[(Chain::Vulkan13, "dynamicRendering")]);
+    // SAFETY: as above.
+    unsafe { write_properties(&mut layered, 2, 0x10DE, 0x2684, b"Microsoft Direct3D12 (NVIDIA)\0") };
+    let layered = layered.plan();
+    let plans = [integrated, discrete, unknown, layered];
+    // Discrete first although it grants less; the unknown device has
+    // nothing; the layered one last.
+    assert_eq!(rank(&plans, &[Capability::DynamicRendering]), [1, 0, 3]);
     assert_eq!(rank(&plans, &caps), [0]);
     // A host that read the properties itself.
     let named = DeviceInfo {

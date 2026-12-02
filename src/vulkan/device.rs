@@ -222,6 +222,19 @@ impl DeviceInfo {
         self.device_type == DeviceType::Cpu || self.driver_id.is_some_and(DriverId::is_software)
     }
 
+    /// A Vulkan driver over another graphics API that competes with a
+    /// native one: Mesa's Dozen (D3D12, Windows) and what names itself
+    /// after D3D12 or Microsoft's Basic Render Driver. `MoltenVK`, the only
+    /// Vulkan on Apple, isn't counted.
+    #[must_use]
+    pub fn is_layered(&self) -> bool {
+        let name = self.name.to_ascii_lowercase();
+        self.driver_id == Some(DriverId::MESA_DOZEN)
+            || ["direct3d12", "d3d12", "dozen", "basic render"]
+                .iter()
+                .any(|word| name.contains(word))
+    }
+
     /// Whether the driver passed the Vulkan CTS at all; `None` when it
     /// does not say (no `VK_KHR_driver_properties`).
     #[must_use]
@@ -330,15 +343,22 @@ impl Quirk {
 }
 
 /// The indices of `plans` that grant every capability of `required`, best
-/// first: discrete before integrated, virtual and CPU devices, then more
-/// granted capabilities, then more VRAM, then the newer API version.
+/// first: discrete before integrated, virtual and CPU devices (layered and
+/// software drivers count as CPU ones), then more granted capabilities,
+/// then more VRAM, then the newer API version.
 #[must_use]
 pub fn rank(plans: &[Plan], required: &[Capability]) -> Vec<usize> {
     let mut usable: Vec<usize> = (0..plans.len())
         .filter(|&i| plans[i].lacking(required).is_empty())
         .collect();
     let key = |p: &Plan| {
-        let kind = p.device_info().map_or(5, |d| d.device_type.preference());
+        let kind = p.device_info().map_or(5, |d| {
+            if d.is_layered() || d.is_software() {
+                DeviceType::Cpu.preference()
+            } else {
+                d.device_type.preference()
+            }
+        });
         let granted = p.outcomes().iter().filter(|o| o.granted()).count();
         let vram = p.memory().map_or(0, super::Memory::vram);
         (
