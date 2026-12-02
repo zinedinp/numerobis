@@ -180,7 +180,11 @@ impl TensorCore {
     #[must_use]
     pub const fn from_pci(arch: NvidiaArch, device: u32) -> Option<Self> {
         Some(match arch {
-            NvidiaArch::Maxwell | NvidiaArch::Pascal => return None,
+            NvidiaArch::Tesla
+            | NvidiaArch::Fermi
+            | NvidiaArch::Kepler
+            | NvidiaArch::Maxwell
+            | NvidiaArch::Pascal => return None,
             NvidiaArch::Volta => Self::Volta,
             // TU102/TU104/TU106; TU117 (0x1F8x up) and TU116 (0x21xx) have none.
             NvidiaArch::Turing => match device {

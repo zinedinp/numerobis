@@ -21,6 +21,9 @@ fn main() {
             for gpu in gpus {
                 println!("{gpu}");
                 println!("  uploads: {}", gpu.upload_path());
+                if gpu.driver.is_known() {
+                    println!("  driver: {}", gpu.driver);
+                }
                 for bar in &gpu.bars {
                     println!(
                         "    BAR{} {:>10} at {:#014x}{}{}",

@@ -330,6 +330,7 @@ mod tests {
             vis_vram: Some(1 << 30),
             gtt: Some(7_723_339_776),
             system_ram: None,
+            driver: crate::pci::bar::Driver::default(),
             ranges_hidden: false,
         }
     }
@@ -403,6 +404,7 @@ mod tests {
             vis_vram: None,
             gtt: None,
             system_ram: Some(SystemMemory::sized(32 << 30)),
+            driver: crate::pci::bar::Driver::default(),
             ranges_hidden: false,
         };
         assert_eq!(igpu.cpu_visible(), Some(32 << 30));

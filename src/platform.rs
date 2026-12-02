@@ -13,7 +13,11 @@ use std::fmt;
 pub enum Os {
     Linux,
     Windows,
-    /// macOS, the BSDs, ...: nothing is tested there.
+    /// macOS: nothing is tested there.
+    MacOs,
+    /// Android: nothing is tested there.
+    Android,
+    /// The BSDs, ...: nothing is tested there.
     Other,
 }
 
@@ -23,6 +27,10 @@ impl Os {
         Os::Linux
     } else if cfg!(windows) {
         Os::Windows
+    } else if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else if cfg!(target_os = "android") {
+        Os::Android
     } else {
         Os::Other
     };
@@ -32,6 +40,8 @@ impl Os {
         match self {
             Os::Linux => "Linux",
             Os::Windows => "Windows",
+            Os::MacOs => "macOS",
+            Os::Android => "Android",
             Os::Other => "other OS",
         }
     }
@@ -102,7 +112,7 @@ impl Support {
         match os {
             Os::Linux => self.linux,
             Os::Windows => self.windows,
-            Os::Other => match (self.linux, self.windows) {
+            Os::MacOs | Os::Android | Os::Other => match (self.linux, self.windows) {
                 (Status::Unavailable, _) | (_, Status::Unavailable) => Status::Unavailable,
                 _ => Status::Untested,
             },
@@ -136,6 +146,8 @@ mod tests {
         assert_eq!(Support::UNTESTED.on(Os::Other), Status::Untested);
         assert_eq!(Support::WINDOWS_TESTED.on(Os::Other), Status::Untested);
         assert_eq!(Support::LINUX.on(Os::Other), Status::Unavailable);
+        assert_eq!(Support::UNTESTED.on(Os::MacOs), Status::Untested);
+        assert_eq!(Support::WINDOWS.on(Os::Android), Status::Unavailable);
         assert_eq!(Support::WINDOWS.on(Os::Linux), Status::Unavailable);
         assert!(Support::LINUX.available_on(Os::Linux));
         assert_eq!(

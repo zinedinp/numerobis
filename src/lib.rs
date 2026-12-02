@@ -39,6 +39,14 @@
     doc = "| `vulkan` | feature `vulkan`: Vulkan versions, feature bits, the capability waterfall |"
 )]
 #![cfg_attr(
+    feature = "gl",
+    doc = "| [`gl`] | feature `gl`: OpenGL and OpenGL ES version and renderer strings, the capability waterfall; no bindings |"
+)]
+#![cfg_attr(
+    not(feature = "gl"),
+    doc = "| `gl` | feature `gl`: OpenGL and OpenGL ES strings and capabilities |"
+)]
+#![cfg_attr(
     feature = "directx",
     doc = "| [`directx`] | feature `directx`: Direct3D 8 to 12, legacy (8, 9: caps bits) and modern (10 to 12: feature levels, `CheckFeatureSupport`) kept apart; no bindings either |"
 )]
@@ -75,6 +83,8 @@ pub mod auto_up;
 #[cfg(feature = "directx")]
 pub mod directx;
 pub mod engine;
+#[cfg(feature = "gl")]
+pub mod gl;
 pub mod loader;
 pub mod matrix;
 #[cfg(feature = "mock")]

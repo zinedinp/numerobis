@@ -50,12 +50,14 @@ use crate::platform::{Status, Support};
 use crate::ram::SystemMemory;
 
 pub mod card;
+mod driver;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod shared;
 #[cfg(windows)]
 mod windows;
 
+pub use driver::{Date, Driver};
 pub use card::{Bar, LEGACY_APERTURE, Link, ResizableBar, parse_resize_mask, parse_resource};
 pub use shared::{
     is_root_bus, parse_acpi_instance, parse_adreno_compatible, parse_soc_compatible, placement_by,
@@ -140,6 +142,8 @@ pub struct Gpu {
     /// The machine's RAM, which the GPU shares with the CPU: set by the
     /// scan for an integrated or `SoC` GPU, `None` for a card.
     pub system_ram: Option<SystemMemory>,
+    /// The driver bound to it, as far as the OS tells without a graphics API.
+    pub driver: Driver,
     /// The OS keeps the assigned memory ranges from this process, so
     /// [`bars`](Self::bars) is empty without saying anything about the
     /// card: a 32-bit process on 64-bit Windows, where the configuration
@@ -192,6 +196,7 @@ impl Gpu {
             vis_vram: None,
             gtt: None,
             system_ram: None,
+            driver: Driver::default(),
             ranges_hidden: false,
         }
     }
@@ -380,6 +385,7 @@ mod tests {
             vis_vram: None,
             gtt: None,
             system_ram: None,
+            driver: Driver::default(),
             ranges_hidden: false,
         }
     }

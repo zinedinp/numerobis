@@ -178,7 +178,16 @@ impl MatrixCore {
     #[must_use]
     pub const fn from_pci(arch: AmdArch, device: u32) -> Option<Self> {
         Some(match arch {
-            AmdArch::Gcn | AmdArch::Rdna1 | AmdArch::Rdna2 => return None,
+            AmdArch::TeraScale1
+            | AmdArch::TeraScale2
+            | AmdArch::TeraScale3
+            | AmdArch::Gcn1
+            | AmdArch::Gcn2
+            | AmdArch::Gcn3
+            | AmdArch::Gcn4
+            | AmdArch::Gcn5
+            | AmdArch::Rdna1
+            | AmdArch::Rdna2 => return None,
             AmdArch::Rdna3 | AmdArch::Rdna3_5 => Self::Rdna3,
             AmdArch::Rdna4 => Self::Rdna4,
             AmdArch::Cdna => match device {

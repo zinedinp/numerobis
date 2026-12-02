@@ -1,6 +1,6 @@
 [package]
 name = "numerobis"
-version = "0.8.0"
+version = "0.9.0"
 authors = ["Zinedin Polic"]
 edition = "2024"
 rust-version = "1.100.0"
@@ -26,6 +26,9 @@ accel = []
 # (swapchain colour spaces, HDR metadata) with keinbonus.
 vulkan = ["dep:keinbonus"]
 directx = ["dep:keinbonus"]
+# OpenGL and OpenGL ES: version and renderer strings, the capability
+# waterfall. No bindings and no dependencies.
+gl = []
 cuda = []
 hip = []
 # Test-only backend: runs the Emulated semantics in Rust on the host.
@@ -35,13 +38,14 @@ mock = []
 miraculix = { version = "^0.7.1", default-features = false }
 keinbonus = { version = "^0.1.3", optional = true }
 
-# The raw backends and dma-bufs are Linux kernel UAPI.
-[target.'cfg(target_os = "linux")'.dependencies]
+# The raw backends and dma-bufs are Linux kernel UAPI; `dlopen` opens the
+# Vulkan loader on every Unix (`vulkan::loader`).
+[target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
 [dev-dependencies]
 # Turns the mock backend on for integration tests and doctests.
-numerobis = { path = ".", features = ["mock", "vulkan", "directx"] }
+numerobis = { path = ".", features = ["mock", "vulkan", "directx", "gl"] }
 
 [[example]]
 name = "vulkan_probe"

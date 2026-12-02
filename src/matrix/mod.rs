@@ -356,7 +356,10 @@ impl Engine {
                 Some(g) => Some(Self::Tensix(g)),
                 None => None,
             },
-            Architecture::Adreno(_) | Architecture::Unknown => None,
+            Architecture::Adreno(_)
+            | Architecture::Mali(_)
+            | Architecture::PowerVr(_)
+            | Architecture::Unknown => None,
         }
     }
 
@@ -369,6 +372,8 @@ impl Engine {
         match gpu.architecture {
             Architecture::Unknown
             | Architecture::Adreno(_)
+            | Architecture::Mali(_)
+            | Architecture::PowerVr(_)
             | Architecture::Amd(crate::pci::AmdArch::Cdna) => false,
             _ => Self::from_gpu(gpu).is_none(),
         }

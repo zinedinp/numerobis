@@ -3,8 +3,8 @@
 use std::ffi::c_void;
 use std::io;
 
-use super::{Bar, Gpu, Link, is_root_bus, parse_acpi_instance, placement_by};
-use crate::pci::{self, PciAddress};
+use super::{Bar, Date, Driver, Gpu, Link, is_root_bus, parse_acpi_instance, placement_by};
+use crate::pci::{self, DriverVersion, PciAddress};
 
 const CR_SUCCESS: u32 = 0;
 const CR_BUFFER_SMALL: u32 = 0x1A;
@@ -19,6 +19,7 @@ const RES_TYPE_MEM_LARGE: u32 = 7;
 const DEVPROP_TYPE_UINT32: u32 = 7;
 const DEVPROP_TYPE_STRING: u32 = 0x12;
 const DEVPROP_TYPE_GUID: u32 = 0x0D;
+const DEVPROP_TYPE_FILETIME: u32 = 0x10;
 const RRF_RT_ANY: u32 = 0xFFFF;
 /// `HKEY_LOCAL_MACHINE`: `(HKEY)(ULONG_PTR)(LONG)0x80000002`, sign-extended.
 const HKEY_LOCAL_MACHINE: isize = 0x8000_0002_u32.cast_signed() as isize;
@@ -47,6 +48,21 @@ const DEVICE: [u8; 16] = guid(
     0x4efd,
     [0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0],
 );
+/// `DEVPKEY_Device_Driver*` (the driver package).
+const DRIVER_PACKAGE: [u8; 16] = guid(
+    0xa8b8_65dd,
+    0x2e3d,
+    0x4094,
+    [0xad, 0x97, 0xe5, 0x93, 0xa7, 0x0c, 0x75, 0xd6],
+);
+const DRIVER_DATE: DevPropKey = DevPropKey {
+    fmtid: DRIVER_PACKAGE,
+    pid: 2,
+};
+const DRIVER_VERSION: DevPropKey = DevPropKey {
+    fmtid: DRIVER_PACKAGE,
+    pid: 3,
+};
 /// `DEVPKEY_PciDevice_*`.
 const PCI: [u8; 16] = guid(
     0x3ab2_2e31,
@@ -200,6 +216,22 @@ fn string_property(inst: u32, key: &DevPropKey) -> Option<String> {
         .map(|&c| u16::from_le_bytes(c))
         .collect();
     Some(narrow(&w))
+}
+
+/// The installed driver's version and date.
+fn driver(inst: u32) -> Driver {
+    let date = match property(inst, &DRIVER_DATE) {
+        Some((DEVPROP_TYPE_FILETIME, b)) => b
+            .try_into()
+            .ok()
+            .and_then(|b| Date::from_filetime(u64::from_le_bytes(b))),
+        _ => None,
+    };
+    Driver {
+        module: None,
+        version: string_property(inst, &DRIVER_VERSION).and_then(|v| DriverVersion::parse(&v)),
+        date,
+    }
 }
 
 fn device_id(inst: u32) -> Option<String> {
@@ -449,6 +481,7 @@ pub(super) fn scan() -> io::Result<Vec<Gpu>> {
             vis_vram: None,
             gtt: None,
             system_ram: None,
+            driver: driver(inst),
             ranges_hidden,
         });
     }

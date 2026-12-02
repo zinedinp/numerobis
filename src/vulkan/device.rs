@@ -62,20 +62,78 @@ impl DeviceType {
 pub struct DriverId(pub u32);
 
 impl DriverId {
+    pub const AMD_PROPRIETARY: Self = Self(1);
+    /// AMDVLK.
+    pub const AMD_OPEN_SOURCE: Self = Self(2);
+    pub const MESA_RADV: Self = Self(3);
+    pub const NVIDIA_PROPRIETARY: Self = Self(4);
+    pub const INTEL_PROPRIETARY_WINDOWS: Self = Self(5);
+    /// Mesa's anv, and hasvk on Gen7 to Gen8: the GPU's architecture tells
+    /// them apart.
+    pub const INTEL_OPEN_SOURCE_MESA: Self = Self(6);
+    pub const IMAGINATION_PROPRIETARY: Self = Self(7);
     pub const QUALCOMM_PROPRIETARY: Self = Self(8);
+    pub const ARM_PROPRIETARY: Self = Self(9);
+    pub const GOOGLE_SWIFTSHADER: Self = Self(10);
+    pub const GGP_PROPRIETARY: Self = Self(11);
+    pub const BROADCOM_PROPRIETARY: Self = Self(12);
+    /// Mesa's lavapipe.
+    pub const MESA_LLVMPIPE: Self = Self(13);
     pub const MOLTENVK: Self = Self(14);
+    pub const COREAVI_PROPRIETARY: Self = Self(15);
+    pub const JUICE_PROPRIETARY: Self = Self(16);
+    pub const VERISILICON_PROPRIETARY: Self = Self(17);
     pub const MESA_TURNIP: Self = Self(18);
+    pub const MESA_V3DV: Self = Self(19);
+    pub const MESA_PANVK: Self = Self(20);
+    pub const SAMSUNG_PROPRIETARY: Self = Self(21);
     pub const MESA_VENUS: Self = Self(22);
     pub const MESA_DOZEN: Self = Self(23);
+    pub const MESA_NVK: Self = Self(24);
+    pub const IMAGINATION_OPEN_SOURCE_MESA: Self = Self(25);
+    /// Mesa's Honeykrisp (Apple GPUs on Linux).
+    pub const MESA_HONEYKRISP: Self = Self(26);
+    pub const VULKAN_SC_EMULATION_ON_VULKAN: Self = Self(27);
     pub const MESA_KOSMICKRISP: Self = Self(28);
 
     /// A driver over another graphics API or another machine's driver:
-    /// Dozen (D3D12), Venus (a VM's host), `MoltenVK` and `KosmicKrisp` (Metal).
+    /// Dozen (D3D12), Venus (a VM's host), Juice (a remote GPU), `MoltenVK`
+    /// and `KosmicKrisp` (Metal).
     #[must_use]
     pub const fn is_layered(self) -> bool {
         matches!(
             self,
-            Self::MOLTENVK | Self::MESA_VENUS | Self::MESA_DOZEN | Self::MESA_KOSMICKRISP
+            Self::MOLTENVK
+                | Self::MESA_VENUS
+                | Self::MESA_DOZEN
+                | Self::MESA_KOSMICKRISP
+                | Self::JUICE_PROPRIETARY
+        )
+    }
+
+    /// A rasteriser on the CPU: lavapipe, `SwiftShader`.
+    #[must_use]
+    pub const fn is_software(self) -> bool {
+        matches!(self, Self::MESA_LLVMPIPE | Self::GOOGLE_SWIFTSHADER)
+    }
+
+    /// Mesa's driver, any of them.
+    #[must_use]
+    pub const fn is_mesa(self) -> bool {
+        matches!(
+            self,
+            Self::MESA_RADV
+                | Self::INTEL_OPEN_SOURCE_MESA
+                | Self::MESA_LLVMPIPE
+                | Self::MESA_TURNIP
+                | Self::MESA_V3DV
+                | Self::MESA_PANVK
+                | Self::MESA_VENUS
+                | Self::MESA_DOZEN
+                | Self::MESA_NVK
+                | Self::IMAGINATION_OPEN_SOURCE_MESA
+                | Self::MESA_HONEYKRISP
+                | Self::MESA_KOSMICKRISP
         )
     }
 }
@@ -98,6 +156,10 @@ pub struct DeviceInfo {
     pub driver_info: Option<String>,
     /// `VkPhysicalDeviceDriverProperties::driverID`.
     pub driver_id: Option<DriverId>,
+    /// `VkPhysicalDeviceDriverProperties::conformanceVersion`: the Vulkan
+    /// CTS version the driver passed (major, minor, subminor, patch); all
+    /// zero for a driver that never submitted.
+    pub conformance: Option<[u8; 4]>,
     /// `VkPhysicalDeviceIDProperties::deviceLUID` (1.1, Windows): the
     /// adapter, the same for every driver that runs on it.
     pub luid: Option<[u8; 8]>,
@@ -129,6 +191,7 @@ impl DeviceInfo {
             driver_name: None,
             driver_info: None,
             driver_id: None,
+            conformance: None,
             luid: None,
             pci: None,
         })
@@ -153,10 +216,25 @@ impl DeviceInfo {
         self.device_type == DeviceType::IntegratedGpu
     }
 
-    /// Vendor and architecture by the PCI ids.
+    /// A rasteriser on the CPU, by its type or its driver.
+    #[must_use]
+    pub fn is_software(&self) -> bool {
+        self.device_type == DeviceType::Cpu || self.driver_id.is_some_and(DriverId::is_software)
+    }
+
+    /// Whether the driver passed the Vulkan CTS at all; `None` when it
+    /// does not say (no `VK_KHR_driver_properties`).
+    #[must_use]
+    pub fn is_conformant(&self) -> Option<bool> {
+        self.conformance.map(|c| c != [0; 4])
+    }
+
+    /// Vendor and architecture by the PCI ids, the architecture by the
+    /// device name where the ids don't tell (Mali, PowerVR, NVK, older
+    /// Adrenos).
     #[must_use]
     pub fn gpu(&self) -> Gpu {
-        Gpu::from_pci(self.vendor_id, self.device_id)
+        Gpu::from_pci(self.vendor_id, self.device_id).or_named(&self.name)
     }
 
     /// The same card on the PCI side (BARs, link, resizable BAR), from the
@@ -447,6 +525,7 @@ impl PropertiesQuery {
             info.driver_name = Some(c_string(&self.driver.name));
             info.driver_info = Some(c_string(&self.driver.info));
             info.driver_id = Some(DriverId(self.driver.driver_id));
+            info.conformance = Some(self.driver.conformance);
         }
         if self.id.luid_valid != 0 {
             info.luid = Some(self.id.luid);
@@ -485,9 +564,28 @@ mod tests {
             driver_name: Some("Intel Corporation".into()),
             driver_info: None,
             driver_id: Some(DriverId(5)),
+            conformance: Some([1, 4, 3, 0]),
             luid: None,
             pci: Some("0000:03:00.0".parse().unwrap()),
         }
+    }
+
+    #[test]
+    fn drivers_say_what_they_are() {
+        assert!(DriverId::MESA_LLVMPIPE.is_software() && DriverId::GOOGLE_SWIFTSHADER.is_software());
+        assert!(!DriverId::NVIDIA_PROPRIETARY.is_software());
+        assert!(DriverId::JUICE_PROPRIETARY.is_layered());
+        assert!(DriverId::INTEL_OPEN_SOURCE_MESA.is_mesa() && !DriverId::INTEL_PROPRIETARY_WINDOWS.is_mesa());
+        let gpu = arc();
+        assert!(!gpu.is_software());
+        assert_eq!(gpu.is_conformant(), Some(true));
+        let cpu = DeviceInfo {
+            device_type: DeviceType::Cpu,
+            conformance: Some([0; 4]),
+            ..arc()
+        };
+        assert!(cpu.is_software());
+        assert_eq!(cpu.is_conformant(), Some(false));
     }
 
     #[test]
@@ -499,6 +597,26 @@ mod tests {
             "Intel(R) Arc(TM) B580 Graphics, discrete, Intel Xe2-HPG [8086:e20b] at 0000:03:00.0, \
              driver 101.9175 (Intel Corporation)"
         );
+    }
+
+    #[test]
+    fn names_stand_in_where_the_ids_dont_tell() {
+        let mali = DeviceInfo {
+            vendor_id: 0x13B5,
+            device_id: 0x7212_0000,
+            device_type: DeviceType::IntegratedGpu,
+            name: "Mali-G52 MC2".into(),
+            pci: None,
+            ..arc()
+        };
+        assert_eq!(mali.gpu().architecture, pci::Architecture::Mali(pci::MaliArch::Bifrost));
+        let nvk = DeviceInfo {
+            vendor_id: 0x10DE,
+            device_id: 0xFFFF,
+            name: "NVIDIA GeForce GTX 970 (NVK GM204)".into(),
+            ..arc()
+        };
+        assert_eq!(nvk.gpu().architecture, pci::Architecture::Nvidia(pci::NvidiaArch::Maxwell));
     }
 
     #[test]

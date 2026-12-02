@@ -10,6 +10,8 @@
 //!   them, and the extensions it promoted.
 //! - [`caps`]: the [`Capability`]s (draw, memory, shader, descriptor, sync,
 //!   render), each with its [`Route`]s in fallback order.
+//! - [`loader`]: whether Vulkan is there at all, before a host commits to
+//!   it: the loader's version and the devices its drivers list.
 //! - [`Instance`]: what `vkCreateInstance` needs (portability enumeration,
 //!   `VK_KHR_get_physical_device_properties2` on a 1.0 loader).
 //! - [`Probe`] / [`Plan`]: the waterfall and its log.
@@ -64,6 +66,7 @@ pub mod color_space;
 pub mod device;
 pub mod features;
 pub mod format;
+pub mod loader;
 pub mod memory;
 mod plan;
 pub mod priority;

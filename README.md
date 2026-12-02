@@ -45,6 +45,7 @@ numerobis = { version = "0.4.0-beta", features = ["nvidia", "amd", "tt"] }
 | `mock` | host reference backend (`Device::mock()`), for tests |
 | `vulkan` | `numerobis::vulkan`: the Vulkan capability waterfall (and later the comfort compute backend) |
 | `directx` | `numerobis::directx`: Direct3D 8 to 12 capabilities, legacy and modern apart |
+| `gl` | `numerobis::gl`: OpenGL and OpenGL ES version and renderer strings, the capability waterfall; no dependencies |
 | `intel`, `xdna`, `v3d`, `accel`, `cuda`, `hip` | reserved, no code yet |
 
 `vulkan` and `directx` build without each other; a host takes the one it
@@ -454,6 +455,62 @@ python scripts/gen-directx.py                # newest Windows SDK under Windows 
 python scripts/gen-directx.py path/to/Include/10.0.26100.0 --check
 ```
 
+## OpenGL (`numerobis::gl`)
+
+OpenGL 3.3+ and OpenGL ES 3.0+ for a graphics host (feature `gl`), as data
+plus logic like `vulkan`: the host makes the GL calls and hands over what
+they return.
+
+- `gl::VersionInfo::parse`: `GL_VERSION`, desktop or ES, the profile, and
+  the driver version each vendor appends (NVIDIA, Intel's `Build`, AMD's
+  `Context`, Adreno's `V@`, Mali's `rNpM`, macOS's `INTEL-`/`Metal -`) or
+  Mesa's.
+- `gl::Identity::new`: `GL_VENDOR` and `GL_RENDERER` read back to a vendor,
+  the architecture where the string gives it away (Mesa's `(HSW GT2)`,
+  r600/radeonsi chip names, nouveau's `NVxx`, Adreno, Mali and PowerVR
+  models), and whether it is a software rasteriser (llvmpipe, SwiftShader,
+  GDI Generic) or a layer (Zink, GLOn12, ANGLE, virgl, SVGA3D, GL on Metal).
+- `gl::Plan`: per `Capability` (texture buffers, base instance, multi-draw
+  indirect, compute, storage buffers in vertex shaders, buffer storage, DSA,
+  clip control, debug, program binaries, ...) the first route offered: core
+  in GL or GL ES from a version, or an extension. Limits a route needs
+  (vertex storage blocks) and the host's `Quirk`s can rule one out.
+
+## Vulkan loader (`numerobis::vulkan::loader`)
+
+`vulkan::loader::probe()` opens the loader (`vulkan-1.dll`,
+`libvulkan.so.1`, `libvulkan.1.dylib`), creates an instance without layers
+or surfaces, lists the devices with their driver id and conformance, and
+destroys it: whether Vulkan is there at all, for a launcher that picks the
+graphics API before the game starts.
+
+## PCI ids and architectures (`numerobis::pci`)
+
+`pci::Architecture` names a GPU's generation from its PCI ids: Intel Gen6
+to Xe2, NVIDIA Tesla to Blackwell, AMD TeraScale to RDNA 4, Adreno, and
+Tenstorrent. The generations that get no new ids come from the lists
+drivers keep (`scripts/gen-pci.py`: Mesa's `include/pci_ids`, the kernel's
+`amdgpu_drv.c`, pci.ids); the current ones from id ranges.
+
+Where there are no ids, names stand in. `Vendor::from_name` reads a vendor
+out of a driver string. It knows companies, brands ("Radeon", "Mali",
+"PowerVR") and open drivers ("nouveau", "freedreno", "panfrost"). A GPU
+maker anywhere in the string wins over Microsoft and Mesa, which put their
+names in front of other vendors' GPUs.
+
+`Architecture::from_name(vendor, name)` reads the generation from:
+
+- the model: Mali, PowerVR, older Adrenos;
+- the chip Mesa names: `(HSW GT2)`, `polaris10`, `GFX1150`;
+- nouveau's `NV124`, or NVK's `GM204`.
+
+The GL identity and Vulkan's `DeviceInfo::gpu` share these tables
+(`Gpu::or_named`).
+
+```sh
+python scripts/gen-pci.py pci.ids path/to/mesa/include/pci_ids path/to/amdgpu_drv.c
+```
+
 ## PCI BARs and resizable BAR (`numerobis::pci::bar`)
 
 `pci::bar::scan()` lists every display-class PCI device from the OS, without
@@ -470,6 +527,10 @@ and the display driver's registry key for the VRAM size.
 plug); a failed read is tried again next time. `scan_fresh()` always reads,
 `warm_up()` fills the cache at startup, and `find(vendor, device, address)` /
 `vulkan::DeviceInfo::bar()` pick a Vulkan device's entry from it.
+`Gpu::driver` is the driver bound to the GPU, as far as the OS tells: the
+installed version and date on Windows (`DEVPKEY_Device_DriverVersion`,
+`DriverDate`), the kernel module on Linux (`amdgpu` or `radeon`, `nouveau`
+or `nvidia`, `i915` or `xe`).
 
 ```text
 $ cargo run --example bars

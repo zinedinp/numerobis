@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::shared::platform_gpus;
-use super::{Gpu, Link, parse_resize_mask, parse_resource, placement_by};
+use super::{Driver, Gpu, Link, parse_resize_mask, parse_resource, placement_by};
 use crate::pci::{self, PciAddress};
 
 const ROOT: &str = "/sys/bus/pci/devices";
@@ -88,6 +88,12 @@ pub(super) fn scan() -> io::Result<Vec<Gpu>> {
             vis_vram,
             gtt: number(&dir, "mem_info_gtt_total"),
             system_ram: None,
+            driver: Driver {
+                module: fs::read_link(dir.join("driver"))
+                    .ok()
+                    .and_then(|l| l.file_name()?.to_str().map(str::to_owned)),
+                ..Driver::default()
+            },
             ranges_hidden: false,
         });
     }

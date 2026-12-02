@@ -110,7 +110,14 @@ impl Xmx {
             IntelArch::XeHpg => Some(Self::XeHpg),
             IntelArch::XeHpc => Some(Self::XeHpc),
             IntelArch::Xe2Lpg | IntelArch::Xe2Hpg => Some(Self::Xe2),
-            IntelArch::Gen9 | IntelArch::Gen11 | IntelArch::XeLp | IntelArch::XeLpg => None,
+            IntelArch::Gen6
+            | IntelArch::Gen7
+            | IntelArch::Gen7_5
+            | IntelArch::Gen8
+            | IntelArch::Gen9
+            | IntelArch::Gen11
+            | IntelArch::XeLp
+            | IntelArch::XeLpg => None,
         }
     }
 }
