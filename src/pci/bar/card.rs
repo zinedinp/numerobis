@@ -203,13 +203,14 @@ impl Gpu {
         self.aperture().map(Bar::above_4g)
     }
 
-    /// Whether the card has the resizable-BAR capability: known on Linux;
-    /// `None` on Windows, which doesn't tell.
+    /// Whether the card can resize its aperture: known on Linux; `None` on
+    /// Windows, which doesn't tell. Other BARs (registers, a second window)
+    /// may be resizable too, which doesn't count.
     #[must_use]
     pub fn resizable_bar_capable(&self) -> Option<bool> {
         let bar = self.aperture()?;
         bar.index?;
-        Some(self.bars.iter().any(|b| !b.resizable.is_empty()))
+        Some(!bar.resizable.is_empty())
     }
 
     /// The aperture's size.
@@ -235,10 +236,8 @@ impl Gpu {
         match self.resizable_bar_capable() {
             Some(true) => ResizableBar::Inactive {
                 max: self
-                    .bars
-                    .iter()
-                    .flat_map(|b| b.resizable.iter().copied())
-                    .max()
+                    .aperture()
+                    .and_then(|b| b.resizable.iter().copied().max())
                     .unwrap_or(0),
             },
             Some(false) => ResizableBar::NotCapable,
@@ -406,6 +405,22 @@ mod tests {
             Some(vram),
         );
         assert_eq!(old.resizable_bar(), ResizableBar::NotCapable);
+        // Only the aperture's sizes count. An RTX 3080's BARs 0 and 3
+        // (registers, 32 MiB) are resizable too; BAR 1 maps VRAM.
+        let sysfs = |aperture: u64, mask: &str| {
+            vec![
+                bar(Some(0), 0xDD00_0000, 16 << 20, parse_resize_mask("10")),
+                bar(Some(1), 0xF8_0000_0000, aperture, parse_resize_mask(mask)),
+                bar(Some(3), 0xFC_0000_0000, 32 << 20, parse_resize_mask("20")),
+            ]
+        };
+        let fixed = gpu(sysfs(256 << 20, "0"), Some(10 << 30));
+        assert_eq!(fixed.resizable_bar_capable(), Some(false));
+        assert_eq!(fixed.resizable_bar(), ResizableBar::NotCapable);
+        let off = gpu(sysfs(256 << 20, "7fc0"), Some(10 << 30));
+        assert_eq!(off.resizable_bar(), ResizableBar::Inactive { max: 16 << 30 });
+        let on = gpu(sysfs(16 << 30, "7fc0"), Some(10 << 30));
+        assert_eq!(on.resizable_bar(), ResizableBar::Active);
         // VRAM unknown: a large aperture still counts.
         let unknown = gpu(vec![bar(None, 0x40_0000_0000, 8 << 30, vec![])], None);
         assert_eq!(unknown.full_access(), Some(true));

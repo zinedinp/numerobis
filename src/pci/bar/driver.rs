@@ -12,6 +12,8 @@ pub struct Driver {
     pub module: Option<String>,
     /// The installed driver's version in its INF numbering (Windows,
     /// `DEVPKEY_Device_DriverVersion`): `32.0.101.9175`, `31.0.15.6636`.
+    /// On Linux the module's own (`/sys/module/<module>/version`), which
+    /// `nvidia` has and in-tree drivers (`amdgpu`, `i915`, `xe`) lack.
     pub version: Option<DriverVersion>,
     /// The driver's date (Windows, `DEVPKEY_Device_DriverDate`).
     pub date: Option<Date>,

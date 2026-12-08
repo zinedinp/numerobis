@@ -5,7 +5,9 @@
 //! - **Linux**: sysfs (`/sys/bus/pci/devices/*`): `resource`,
 //!   `resource<N>_resize`, `current_link_*` / `max_link_*`, `amdgpu`'s
 //!   `mem_info_vram_total` / `mem_info_vis_vram_total` /
-//!   `mem_info_gtt_total`. Run on an AMD Radeon 680M (integrated, amdgpu).
+//!   `mem_info_gtt_total`, the driver's `/sys/module/<driver>/version`, the
+//!   model name from `/proc/driver/nvidia/gpus/<address>/information`. Run
+//!   on an AMD Radeon 680M (integrated, amdgpu) and an RTX 3080 (`nvidia`).
 //! - **Windows**: the configuration manager (`cfgmgr32`): the memory ranges
 //!   the OS assigned, `DEVPKEY_PciDevice_*Link*`, and the VRAM size from the
 //!   display driver's registry key. Run on an Intel Arc B580.
@@ -39,7 +41,9 @@
 //!
 //! Vulkan tells the CPU-visible VRAM from its side with
 //! `vulkan::Memory` (and DirectX with
-//! `directx::modern::VideoMemory`).
+//! `directx::modern::VideoMemory`). Where the OS doesn't count VRAM
+//! (Linux drivers but `amdgpu`; NVIDIA's shows it to root only),
+//! [`Gpu::with_vram`] takes Vulkan's count.
 
 use std::fmt;
 use std::io;
@@ -108,11 +112,11 @@ pub struct Gpu {
     pub ids: super::Gpu,
     pub address: Option<PciAddress>,
     /// Where the GPU sits, where the OS tells ([`placement_by`]); `None`
-    /// for a PCI device nothing gives away (an AMD GPU without `amdgpu`'s
-    /// counters behind a root port, Windows' AMD APUs).
+    /// for a PCI device nothing gives away (an AMD or NVIDIA GPU without
+    /// `amdgpu`'s counters, on a root port or a VM's root bus; virtio-gpu).
     /// `vulkan::DeviceInfo::device_type` knows it from the driver.
     pub placement: Option<Placement>,
-    /// The device description (Windows).
+    /// The device description (Windows), the model name (Linux `nvidia`).
     pub name: Option<String>,
     pub bars: Vec<Bar>,
     /// The link in the slot: the GPU's own, or its on-board switch's
@@ -128,9 +132,9 @@ pub struct Gpu {
     /// (often x1), which says nothing about the slot.
     pub own_link: Option<Link>,
     /// VRAM in bytes, where the OS tells (Windows: the display driver's
-    /// registry key; Linux: `amdgpu` only). Set it from
-    /// `vulkan::Memory::vram` otherwise. On an integrated GPU the carve-out
-    /// of system RAM.
+    /// registry key; Linux: `amdgpu` only). [`with_vram`](Self::with_vram)
+    /// sets it from `vulkan::Memory::vram` otherwise. On an integrated GPU
+    /// the carve-out of system RAM.
     pub vram: Option<u64>,
     /// The VRAM the CPU can reach as the driver counts it (Linux `amdgpu`
     /// `mem_info_vis_vram_total`): the aperture on a card, all of
@@ -201,6 +205,20 @@ impl Gpu {
         }
     }
 
+    /// A copy with [`vram`](Self::vram) from a graphics API
+    /// (`vulkan::Memory::vram`) where the OS didn't count it. The OS's
+    /// count stays; so does an unknown carve-out on a GPU that shares
+    /// system RAM, whose API heap is the shared pool. 0 (no device-local
+    /// heap) changes nothing.
+    #[must_use]
+    pub fn with_vram(&self, vram: u64) -> Self {
+        let mut gpu = self.clone();
+        if gpu.vram.is_none() && vram > 0 && !gpu.shares_system_ram() {
+            gpu.vram = Some(vram);
+        }
+        gpu
+    }
+
     /// Bytes of GPU memory the CPU can map: the aperture on a card
     /// ([`card`]); on an integrated or `SoC` GPU, which bypasses any BAR,
     /// the carve-out or all of system RAM ([`shared`]).
@@ -249,13 +267,17 @@ impl Gpu {
         }
     }
 
-    /// Name, ids, architecture, and where it sits.
+    /// Name, ids, architecture, and where it sits. Without a name the
+    /// vendor leads, once.
     fn fmt_header(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let vendor = self.ids.vendor.name().unwrap_or("unknown vendor");
-        write!(f, "{}", self.name.as_deref().unwrap_or(vendor))?;
-        write!(f, " [{:04x}:{:04x}]", self.ids.vendor.id(), self.ids.device)?;
-        if let Some(arch) = self.ids.architecture.name() {
-            write!(f, " {vendor} {arch}")?;
+        let arch = self.ids.architecture.name();
+        let ids = format!("[{:04x}:{:04x}]", self.ids.vendor.id(), self.ids.device);
+        match (&self.name, arch) {
+            (Some(name), Some(arch)) => write!(f, "{name} {ids} {vendor} {arch}")?,
+            (Some(name), None) => write!(f, "{name} {ids}")?,
+            (None, Some(arch)) => write!(f, "{vendor} {arch} {ids}")?,
+            (None, None) => write!(f, "{vendor} {ids}")?,
         }
         if let Some(at) = self.address {
             write!(f, " at {at}")?;
@@ -427,6 +449,46 @@ mod tests {
         } else {
             assert!(scan().is_err());
         }
+    }
+
+    #[test]
+    fn vulkan_fills_in_vram_the_os_did_not_count() {
+        // An RTX 3080 under `nvidia`: a 16 GiB aperture, VRAM unknown.
+        let card = gpu(vec![bar(Some(1), 0xF8_0000_0000, 16 << 30, vec![])], None);
+        assert_eq!(card.with_vram(10 << 30).vram, Some(10 << 30));
+        assert_eq!(card.with_vram(0).vram, None);
+        // The OS's count wins.
+        let counted = gpu(vec![], Some(12 << 30));
+        assert_eq!(counted.with_vram(10 << 30).vram, Some(12 << 30));
+        // An integrated GPU's Vulkan heap is the shared pool, no carve-out.
+        let apu = Gpu {
+            placement: Some(Placement::Integrated),
+            ..card
+        };
+        assert_eq!(apu.with_vram(16 << 30).vram, None);
+    }
+
+    #[test]
+    fn without_a_name_the_header_names_the_vendor_once() {
+        let card = Gpu {
+            ids: crate::pci::Gpu::from_pci(0x10DE, 0x2216),
+            address: "0000:01:00.0".parse().ok(),
+            name: None,
+            ..gpu(vec![], None)
+        };
+        let header = |g: &Gpu| g.to_string().lines().next().map(str::to_owned);
+        assert_eq!(
+            header(&card).as_deref(),
+            Some("NVIDIA Ampere [10de:2216] at 0000:01:00.0")
+        );
+        let named = Gpu {
+            name: Some("NVIDIA GeForce RTX 3080".into()),
+            ..card
+        };
+        assert_eq!(
+            header(&named).as_deref(),
+            Some("NVIDIA GeForce RTX 3080 [10de:2216] NVIDIA Ampere at 0000:01:00.0")
+        );
     }
 
     #[test]

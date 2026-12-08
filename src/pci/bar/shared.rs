@@ -202,22 +202,21 @@ pub(super) fn platform_gpus(root: &std::path::Path) -> Vec<Gpu> {
 
 /// Where a display-class PCI device sits, from what the OS shows:
 ///
-/// - `root_complex`: a root-complex integrated endpoint, on the root bus
-///   with no bridge above it (Intel iGPUs at `00:02.0`; Windows also says
-///   so in `DEVPKEY_PciDevice_DeviceType`). A card always hangs off a root
-///   port: [`Placement::Integrated`].
 /// - `vis_vram` beyond the largest BAR: the CPU reaches more VRAM than any
 ///   aperture maps, so it isn't going through one. `amdgpu` does this for
-///   its APUs, whose carve-out it maps directly (AMD APUs sit behind an
-///   internal root port, so `root_complex` misses them). `amdgpu` counters
-///   present without that: a card.
+///   its APUs, whose carve-out it maps directly. `amdgpu` counters present
+///   without that: a card.
 /// - The ids of an APU in the [`crate::soc`] catalogue (Windows shows AMD's
 ///   APUs no other way).
-/// - An Intel GPU behind a bridge: an Arc card, as every Intel iGPU is a
-///   root-complex endpoint.
+/// - An Intel GPU: `root_complex`, a root-complex integrated endpoint on
+///   the root bus with no bridge above it (Intel iGPUs at `00:02.0`;
+///   Windows also says so in `DEVPKEY_PciDevice_DeviceType`), is
+///   [`Placement::Integrated`]; behind a bridge it is an Arc card.
 ///
-/// `None` when nothing tells: other integrated GPUs sit behind a root port
-/// like any card.
+/// The root bus alone says nothing for other vendors: a VM puts a
+/// passed-through card or virtio-gpu there, and AMD APUs sit behind an
+/// internal root port anyway. `None` when nothing tells: other integrated
+/// GPUs sit behind a root port like any card.
 #[must_use]
 pub fn placement_by(
     ids: pci::Gpu,
@@ -225,9 +224,6 @@ pub fn placement_by(
     aperture: Option<u64>,
     vis_vram: Option<u64>,
 ) -> Option<Placement> {
-    if root_complex {
-        return Some(Placement::Integrated);
-    }
     if let Some(vis) = vis_vram {
         let integrated = aperture.is_some_and(|a| vis > a);
         return Some(if integrated {
@@ -239,7 +235,11 @@ pub fn placement_by(
     if crate::soc::find(ids.vendor.id(), ids.device, None).is_some() {
         return Some(Placement::Integrated);
     }
-    (ids.vendor == Vendor::Intel).then_some(Placement::Discrete)
+    (ids.vendor == Vendor::Intel).then_some(if root_complex {
+        Placement::Integrated
+    } else {
+        Placement::Discrete
+    })
 }
 
 /// Whether a Windows instance id is a PCI root bus (`ACPI\PNP0A08`, PCI
@@ -295,6 +295,25 @@ mod tests {
             placement_by(strix_halo, false, Some(256 * mib), None),
             integrated
         );
+        // On a VM's root bus: a passed-through NVIDIA or AMD card (amdgpu
+        // counting its 256 MiB aperture as the visible part), virtio-gpu.
+        assert_eq!(placement_by(nvidia, true, Some(16 << 30), None), None);
+        assert_eq!(
+            placement_by(amd, true, Some(256 * mib), Some(256 * mib)),
+            discrete
+        );
+        let virtio = ids(0x1AF4, 0x1050);
+        assert_eq!(placement_by(virtio, true, Some(8 * mib), None), None);
+        // There, only what tells an iGPU anywhere makes one: an APU's
+        // carve-out past its BAR, the catalogue.
+        assert_eq!(
+            placement_by(amd, true, Some(256 * mib), Some(1024 * mib)),
+            integrated
+        );
+        assert_eq!(
+            placement_by(strix_halo, true, Some(256 * mib), None),
+            integrated
+        );
         assert!(!Placement::Discrete.shares_system_ram());
         assert!(Placement::Integrated.shares_system_ram() && Placement::Soc.shares_system_ram());
     }
@@ -344,7 +363,7 @@ mod tests {
         assert_eq!(apu.full_access(), Some(true));
         assert_eq!(
             apu.to_string(),
-            "AMD [1002:1681] AMD RDNA 2 at 0000:04:00.0, integrated\n  \
+            "AMD RDNA 2 [1002:1681] at 0000:04:00.0, integrated\n  \
              link: internal to the SoC (reports PCIe 4.0 x16 (31.51 GB/s))\n  \
              VRAM 1 GiB carved out of system RAM, all CPU-visible; GTT 7.19 GiB\n  \
              SoC: AMD Rembrandt (Ryzen 6000) (Radeon 680M / 660M), up to LPDDR5-6400, \
