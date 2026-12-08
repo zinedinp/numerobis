@@ -52,73 +52,82 @@ fn main() {
 /// The adapters as WDDM's graphics kernel lists them, vendor-neutral.
 #[cfg(windows)]
 fn wddm() {
-    use numerobis::pci::bytes;
-    let adapters = match numerobis::wddm::adapters() {
-        Ok(a) => a,
-        Err(e) => {
-            println!("wddm: {e}");
-            return;
-        }
-    };
-    for a in adapters {
+    match numerobis::wddm::adapters() {
+        Ok(adapters) => adapters.iter().for_each(wddm_adapter),
+        Err(e) => println!("wddm: {e}"),
+    }
+}
+
+#[cfg(windows)]
+fn wddm_adapter(a: &numerobis::wddm::Adapter) {
+    let name = a.name.as_deref().unwrap_or("(no name)");
+    println!("wddm {:#x}: {name} [{}]", a.luid, a.kind);
+    let wddm = a.wddm.map_or_default(|(ma, mi)| format!("WDDM {ma}.{mi}"));
+    let driver = a.driver.map_or_default(|d| format!(", driver {d}"));
+    let hags = a
+        .hags
+        .map_or_default(|h| format!(", HAGS supported {} enabled {}", h.supported, h.enabled));
+    println!("    {wddm}{driver}{hags}");
+    a.physical.iter().for_each(|p| wddm_physical(a, p));
+    wddm_memory(a);
+    for n in &a.nodes {
+        let ums = if n.flags.user_mode_submission() {
+            ", user-mode submission"
+        } else {
+            ""
+        };
+        let name = if n.name.is_empty() { "-" } else { &n.name };
         println!(
-            "wddm {:#x}: {} [{}]",
-            a.luid,
-            a.name.as_deref().unwrap_or("(no name)"),
-            a.kind
+            "    node {}.{}: {name} ({}{ums})",
+            n.physical, n.ordinal, n.engine
         );
-        if let Some(i) = a.ids {
-            let arch = a
-                .gpu()
-                .map_or_default(|g| format!(", {:?}", g.architecture));
+    }
+    for u in &a.umd {
+        println!("    {} UMD: {}", u.api, u.path.display());
+    }
+}
+
+/// PCI ids and this process's budgets of one physical adapter.
+#[cfg(windows)]
+fn wddm_physical(a: &numerobis::wddm::Adapter, p: &numerobis::wddm::Physical) {
+    use numerobis::pci::{Gpu, bytes};
+    if let Some(i) = p.ids {
+        let arch = format!("{:?}", Gpu::from_pci(i.vendor, i.device).architecture);
+        let at = a
+            .address
+            .filter(|_| p.index == 0)
+            .map_or_default(|p| format!(" at {p}"));
+        println!(
+            "    physical {}: pci {:04x}:{:04x} sub {:04x}:{:04x} rev {:02x}, {arch}{at}",
+            p.index, i.vendor, i.device, i.subsystem_vendor, i.subsystem, i.revision
+        );
+    }
+    for (what, b) in [("local", p.local), ("non-local", p.non_local)] {
+        if let Some(b) = b {
             println!(
-                "    pci {:04x}:{:04x} sub {:04x}:{:04x} rev {:02x}{arch}{}",
-                i.vendor,
-                i.device,
-                i.subsystem_vendor,
-                i.subsystem,
-                i.revision,
-                a.address.map_or_default(|p| format!(" at {p}"))
+                "      budget {what}: {} (using {})",
+                bytes(b.budget),
+                bytes(b.usage)
             );
         }
-        let wddm = a.wddm.map_or_default(|(ma, mi)| format!("WDDM {ma}.{mi}"));
-        let driver = a.driver.map_or_default(|d| format!(", driver {d}"));
-        let hags = a
-            .hags
-            .map_or_default(|h| format!(", HAGS supported {} enabled {}", h.supported, h.enabled));
-        println!("    {wddm}{driver}{hags}");
-        if let Some(s) = a.segments {
-            println!(
-                "    segments: dedicated {} video, {} system; shared {}",
-                bytes(s.dedicated_video),
-                bytes(s.dedicated_system),
-                bytes(s.shared_system)
-            );
-        }
-        for (what, b) in [("local", a.local), ("non-local", a.non_local)] {
-            if let Some(b) = b {
-                println!(
-                    "    budget {what}: {} (using {})",
-                    bytes(b.budget),
-                    bytes(b.usage)
-                );
-            }
-        }
-        for n in &a.nodes {
-            println!("    node {}: {} ({})", n.ordinal, n.name, n.engine);
-        }
-        if let Some(p) = a.physical_adapters.filter(|&p| p != 1) {
-            println!("    {p} physical adapters");
-        }
-        if let Some(u) = &a.umd {
-            println!("    D3D12 UMD: {}", u.display());
-        }
-        if let Some(g) = a.bar() {
-            let aperture = g.aperture().map_or_default(|b| bytes(b.size));
-            println!(
-                "    pci::bar: {} BAR aperture {aperture}",
-                g.name.as_deref().unwrap_or("")
-            );
-        }
+    }
+}
+
+/// Segment sizes and what `pci::bar` scanned for the same GPU.
+#[cfg(windows)]
+fn wddm_memory(a: &numerobis::wddm::Adapter) {
+    use numerobis::pci::bytes;
+    if let Some(s) = a.segments {
+        println!(
+            "    segments: dedicated {} video, {} system; shared {}",
+            bytes(s.dedicated_video),
+            bytes(s.dedicated_system),
+            bytes(s.shared_system)
+        );
+    }
+    if let Some(g) = a.bar() {
+        let aperture = g.aperture().map_or_default(|b| bytes(b.size));
+        let name = g.name.as_deref().unwrap_or("");
+        println!("    pci::bar: {name} BAR aperture {aperture}");
     }
 }

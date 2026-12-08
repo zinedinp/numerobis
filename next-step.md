@@ -141,7 +141,47 @@ ist der erste echte Test dort.
 - **Schritt 20 ist erledigt, anders als geplant:** Die Layout-Tests stehen
   in `types.rs`/`kmt.rs` (`mod tests`), wie bei `drm.rs`. Ein
   `tests/abi_windows.rs` könnte die crate-internen Typen nicht sehen.
-- **Als Nächstes: Schritt 19** (`device.rs`, `fence.rs`).
+- **Ausbau nach Schritt 18 (Vorarbeit für 19):**
+  - Aufbau: `kmt.rs` + `kmt/{status,table}.rs`; `types.rs` +
+    `types/{adapter,device,memory,sync,submit}.rs`; `adapter.rs` +
+    `adapter/{read,kinds}.rs`; `abi.rs` + `abi/run.rs`.
+  - Vorgabe: keine Datei über 1000 Zeilen ohne Tests. Die größte hat
+    derzeit 377.
+  - **Alle Structs für Schritt 19** sind geschrieben und gegen das SDK
+    geprüft, auf x64 und i686:
+    - Device, PagingQueue, Escape;
+    - CreateAllocation2/AllocationInfo2, DestroyAllocation2, Lock2/Unlock2;
+    - Reserve/Map/FreeGpuVa, MakeResident, Evict;
+    - CreateSynchronizationObject2 (Monitored Fence, als Rust-`union`);
+    - Wait/Signal von CPU und GPU;
+    - CreateContextVirtual, DestroyContext, CreateHwQueue/DestroyHwQueue,
+      SubmitCommand, SubmitCommandToHwQueue.
+  - Die Thunks dazu stehen in Gruppen in `kmt/table.rs`. Hier laden alle.
+  - **Bitfelder werden jetzt geprüft:** `abi_bits!` baut ein kleines
+    C-Programm mit clang und führt es aus. Alle Flag-Masken (Adapter,
+    Device, Escape, Alloc, Protection, Residency, Sync, Context, HwQueue,
+    Submit, Node) stimmen.
+  - Doku-Befunde:
+    - `D3DKMT_SUBMITCOMMAND` endet mit `NumHistoryBuffers` und
+      `HistoryBufferArray` (384 Byte auf x64).
+    - `ReservationType` in `RESERVEGPUVIRTUALADDRESS` ist veraltet;
+      `Reserved0` muss 0 sein.
+  - Rust-Enums für die Werte, die der Kernel liest: `Qai`, `UmdVersion`,
+    `EngineType`, `SegmentGroup`, `PagingQueuePriority`, `EscapeType`,
+    `SyncObjectType`, `ClientHint`. Die Struct-Felder bleiben `u32`,
+    weil der Kernel beliebige Werte zurückschreiben darf.
+  - `wddm::Adapter` hat jetzt:
+    - `physical: Vec<Physical>` mit IDs und Budget je physischem Adapter;
+    - `nodes` je physischem Adapter, mit `NodeFlags`
+      (u. a. `user_mode_submission()`);
+    - `umd: Vec<UserModeDriver>` für D3D9 bis D3D12.
+  - Die Auflistung nimmt Display-only-Adapter mit auf. Befund: Ein
+    USB-Monitor (indirekter Display-Treiber) hat eine eigene LUID, meldet
+    aber IDs, Speicher und Engines der B580. Für die Geräteauswahl deshalb
+    nach `kind.render()` filtern. Keine Engine der B580 meldet
+    User-Mode-Submission.
+- **Als Nächstes: Schritt 19**, also RAII und Code in `device.rs` und
+  `fence.rs` (die Layouts stehen schon).
 
 ## Phase 5: Herstellerneutrales Windows (D3DKMT)
 

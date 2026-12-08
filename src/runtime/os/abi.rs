@@ -1,17 +1,32 @@
 //! Test helper: checks hand-written declarations against the platform's C
 //! headers: the kernel UAPI headers on Linux, the Windows SDK on Windows.
-//! Each Rust value (a struct size, a field offset, an ioctl request number,
-//! an enum value) becomes a `_Static_assert` in a C file that clang only
-//! type-checks (`-fsyntax-only`) for the target the test runs on, so i686
-//! and other 32-bit layouts are checked as well, without linking or running
-//! anything. Skips without clang or the header.
 //!
-//! The headers only check: the declarations are written from the
-//! documentation, never copied from them.
+//! - Sizes, alignments, field offsets and constants become `_Static_assert`s
+//!   in a C file that clang only type-checks (`-fsyntax-only`) for the
+//!   target the test runs on, so i686 and other 32-bit layouts are checked
+//!   as well, without linking or running anything ([`check`],
+//!   [`abi_check!`], [`check_constants`]).
+//! - Bit-field positions are no constant expressions in C; [`run`] builds
+//!   and runs a small program for them ([`abi_bits!`]).
+//!
+//! Each skips with a note without clang, the header or a clang triple for
+//! this target. The headers only check: the declarations are written from
+//! the documentation, never copied from them.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+mod run;
+
+#[cfg_attr(
+    not(windows),
+    allow(
+        unused_imports,
+        reason = "only the Windows declarations have bit-fields so far"
+    )
+)]
+pub(crate) use run::{abi_bits, bit_expr, check_bits};
 
 /// clang's triple for the target this test binary was built for.
 fn target() -> Option<&'static str> {
@@ -62,7 +77,7 @@ fn include_dirs() -> Vec<PathBuf> {
 }
 
 /// `10.0.26100.0` as numbers, so that `10.0.9` sorts before `10.0.10`.
-fn sdk_version(dir: &std::path::Path) -> Vec<u32> {
+fn sdk_version(dir: &Path) -> Vec<u32> {
     dir.file_name()
         .and_then(|n| n.to_str())
         .map_or_default(|n| n.split('.').filter_map(|p| p.parse().ok()).collect())
@@ -86,11 +101,81 @@ fn clang() -> PathBuf {
     PathBuf::from("clang")
 }
 
+/// The triple, once every header is there; `Err(why)` to skip.
+fn ready(headers: &[&str]) -> Result<&'static str, String> {
+    let triple = target().ok_or("no clang triple for this target")?;
+    let dirs = include_dirs();
+    if let Some(h) = headers
+        .iter()
+        .find(|h| !dirs.iter().any(|d| d.join(h).exists()))
+    {
+        return Err(format!("{h} missing in {dirs:?}"));
+    }
+    Ok(triple)
+}
+
+/// `#include`s of `extra` system headers, then of `headers`, in order.
+fn includes(extra: &[&str], headers: &[&str]) -> String {
+    let mut src = String::new();
+    for h in extra.iter().chain(headers) {
+        let _ = writeln!(src, "#include <{h}>");
+    }
+    src
+}
+
+/// A folder of its own for one check, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "numerobis-abi-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(Scratch(dir))
+    }
+
+    /// Writes `src` as `abi.c`, its path.
+    fn source(&self, src: &str) -> Result<PathBuf, String> {
+        let file = self.0.join("abi.c");
+        std::fs::write(&file, src).map_err(|e| e.to_string())?;
+        Ok(file)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// clang on `file` for `triple` with `args`; `Err` without clang.
+fn clang_on(triple: &str, file: &Path, args: &[&str]) -> Result<Output, String> {
+    Command::new(clang())
+        .arg(format!("--target={triple}"))
+        .args(args)
+        .arg(file)
+        .output()
+        .map_err(|_| "clang missing".to_string())
+}
+
+/// clang's complaint, with the triple in front.
+fn complaint(triple: &str, out: &Output) -> String {
+    format!("({triple}) {}", String::from_utf8_lossy(&out.stderr))
+}
+
 /// Asserts `expr == value` in C for every pair, after `#include`-ing
 /// `headers` (in order; on Windows `windows.h` first). Skips with a note
 /// when clang, a header or a clang triple for this target is missing.
 pub(crate) fn check(headers: &[&str], pairs: &[(String, u64)]) {
-    match compare(headers, pairs) {
+    report(compare(headers, pairs));
+}
+
+/// Skip, panic or pass, by what a comparison found.
+fn report(found: Result<Result<(), String>, String>) {
+    match found {
         Err(skip) => eprintln!("skipped: {skip}"),
         Ok(Err(diff)) => panic!("C layout differs:\n{diff}"),
         Ok(Ok(())) => {}
@@ -100,18 +185,8 @@ pub(crate) fn check(headers: &[&str], pairs: &[(String, u64)]) {
 /// `Err(why)` when the check cannot run here, `Ok(Err(clang output))`
 /// when a value differs.
 fn compare(headers: &[&str], pairs: &[(String, u64)]) -> Result<Result<(), String>, String> {
-    let triple = target().ok_or("no clang triple for this target")?;
-    let dirs = include_dirs();
-    if let Some(h) = headers
-        .iter()
-        .find(|h| !dirs.iter().any(|d| d.join(h).exists()))
-    {
-        return Err(format!("{h} missing in {dirs:?}"));
-    }
-    let mut src = String::from("#include <stddef.h>\n");
-    for h in headers {
-        let _ = writeln!(src, "#include <{h}>");
-    }
+    let triple = ready(headers)?;
+    let mut src = includes(&["stddef.h"], headers);
     for (expr, v) in pairs {
         let _ = writeln!(
             src,
@@ -119,39 +194,25 @@ fn compare(headers: &[&str], pairs: &[(String, u64)]) -> Result<Result<(), Strin
             expr.replace('"', "'")
         );
     }
-    let dir = std::env::temp_dir().join(format!(
-        "numerobis-abi-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join("abi.c");
-    std::fs::write(&file, src).map_err(|e| e.to_string())?;
-    let out = Command::new(clang())
-        .arg("-fsyntax-only")
-        .arg(format!("--target={triple}"))
-        .arg(&file)
-        .output();
-    let _ = std::fs::remove_dir_all(&dir);
-    let out = out.map_err(|_| "clang missing".to_string())?;
+    let scratch = Scratch::new()?;
+    let out = clang_on(triple, &scratch.source(&src)?, &["-fsyntax-only"])?;
     Ok(if out.status.success() {
         Ok(())
     } else {
-        Err(format!(
-            "({triple}) {}",
-            String::from_utf8_lossy(&out.stderr)
-        ))
+        Err(complaint(triple, &out))
     })
 }
 
 /// Checks Rust structs against their C counterparts (size, alignment on
-/// Windows, and each named field's offset). A Rust field carries the C name, or names it after `=`
-/// (a member path such as `"NodeData.EngineType"` is fine):
+/// Windows, and each named field's offset). A Rust field carries the C
+/// name, or names it after `=`. Fields may be paths into nested structs and
+/// unions on both sides:
 /// `abi_check!(["drm/drm.h"]; "struct drm_gem_close" => GemClose { handle, pad }, ...)`,
-/// `abi_check!(["windows.h", "d3dkmthk.h"]; "LUID" => Luid { low = "LowPart", high = "HighPart" })`.
+/// `abi_check!(["windows.h", "d3dkmthk.h"]; "LUID" => Luid { low = "LowPart", high = "HighPart" })`,
+/// `... => Sync { info.payload.monitored.cpu_va = "Info.MonitoredFence.FenceValueCPUVirtualAddress" }`.
 macro_rules! abi_check {
     ([$($h:literal),* $(,)?];
-     $($c:literal => $t:ty { $($f:ident $(= $cf:literal)?),* $(,)? }),+ $(,)?) => {{
+     $($c:literal => $t:ty { $($($f:ident).+ $(= $cf:literal)?),* $(,)? }),+ $(,)?) => {{
         let mut pairs: Vec<(String, u64)> = Vec::new();
         $(
             pairs.push((format!("sizeof({})", $c), size_of::<$t>() as u64));
@@ -166,9 +227,9 @@ macro_rules! abi_check {
                     format!(
                         "offsetof({}, {})",
                         $c,
-                        $crate::runtime::os::abi::abi_field!($f $(, $cf)?)
+                        $crate::runtime::os::abi::abi_field!($($f).+ $(, $cf)?)
                     ),
-                    core::mem::offset_of!($t, $f) as u64,
+                    core::mem::offset_of!($t, $($f).+) as u64,
                 ));
             )*
         )+
@@ -179,11 +240,11 @@ pub(crate) use abi_check;
 
 /// The C name of a field in [`abi_check!`]: the given one, else the Rust one.
 macro_rules! abi_field {
-    ($f:ident) => {
-        stringify!($f)
-    };
-    ($f:ident, $c:literal) => {
+    ($($f:ident).+, $c:literal) => {
         $c
+    };
+    ($($f:ident).+) => {
+        stringify!($($f).+)
     };
 }
 pub(crate) use abi_field;
@@ -224,8 +285,14 @@ mod tests {
 
     #[test]
     fn sdk_versions_sort_as_numbers() {
-        let v = |s: &str| sdk_version(std::path::Path::new(s));
+        let v = |s: &str| sdk_version(Path::new(s));
         assert!(v(r"C:\Kits\10.0.9.0") < v(r"C:\Kits\10.0.10.0"));
         assert!(v(r"C:\Kits\10.0.22621.0") < v(r"C:\Kits\10.0.26100.0"));
+    }
+
+    #[test]
+    fn nested_fields_name_their_c_path() {
+        assert_eq!(abi_field!(a.b, "A.B"), "A.B");
+        assert_eq!(abi_field!(a), "a");
     }
 }
