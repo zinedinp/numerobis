@@ -45,14 +45,16 @@ impl DeviceType {
         }
     }
 
-    /// Lower is preferred by [`rank`]: discrete, integrated, virtual, CPU.
+    /// Lower is preferred by [`rank`]: discrete, integrated, virtual, other,
+    /// CPU. A hardware driver that says `OTHER` still beats llvmpipe;
+    /// software and layered drivers rank as CPU whatever they say.
     const fn preference(self) -> u8 {
         match self {
             Self::DiscreteGpu => 0,
             Self::IntegratedGpu => 1,
             Self::VirtualGpu => 2,
-            Self::Cpu => 3,
-            Self::Other => 4,
+            Self::Other => 3,
+            Self::Cpu => 4,
         }
     }
 }

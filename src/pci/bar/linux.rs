@@ -31,6 +31,19 @@ fn link(dir: &Path, which: &str) -> Option<Link> {
     )
 }
 
+/// The most a link can train to: the device's own maximum, capped by the
+/// port above it (a Gen 4 card in a Gen 3 slot trains to Gen 3). The PCI
+/// host's folder above a root-bus device has no link, so `own` stays.
+fn capped(own: Option<Link>, port: Option<Link>) -> Option<Link> {
+    match (own, port) {
+        (Some(own), Some(port)) => Some(Link {
+            generation: own.generation.min(port.generation),
+            width: own.width.min(port.width),
+        }),
+        (own, _) => own,
+    }
+}
+
 /// The topmost bridge of the GPU's own vendor above it: its on-board
 /// switch's upstream port, whose link is the one in the slot.
 fn slot_device(dev: &Path, vendor: u32) -> PathBuf {
@@ -50,7 +63,11 @@ fn slot_device(dev: &Path, vendor: u32) -> PathBuf {
 pub(super) fn scan() -> io::Result<Vec<Gpu>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(ROOT)? {
-        let dir = fs::canonicalize(entry?.path())?;
+        // A device removed while the scan runs (hot unplug, a VF going
+        // away) loses only itself, not the scan.
+        let Ok(dir) = entry.and_then(|e| fs::canonicalize(e.path())) else {
+            continue;
+        };
         if hex(&dir, "class").is_none_or(|c| c >> 16 != 0x03) {
             continue;
         }
@@ -81,7 +98,7 @@ pub(super) fn scan() -> io::Result<Vec<Gpu>> {
             name: None,
             bars,
             link: link(&slot, "current"),
-            max_link: link(&slot, "max"),
+            max_link: capped(link(&slot, "max"), slot.parent().and_then(|port| link(port, "max"))),
             behind_switch: slot != dir,
             own_link: link(&dir, "current"),
             vram: number(&dir, "mem_info_vram_total"),

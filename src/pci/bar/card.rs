@@ -168,7 +168,8 @@ pub fn parse_resource(text: &str) -> Vec<Bar> {
             (flags & IORESOURCE_MEM != 0 && end > start).then(|| Bar {
                 index: u8::try_from(i).ok(),
                 base: start,
-                size: end - start + 1,
+                // `end > start`, so only `0..=u64::MAX` could overflow the `+ 1`.
+                size: (end - start).saturating_add(1),
                 prefetchable: Some(flags & IORESOURCE_PREFETCH != 0),
                 is_64bit: Some(flags & IORESOURCE_MEM_64 != 0),
                 resizable: Vec::new(),
@@ -248,6 +249,13 @@ impl Gpu {
     /// The link line: the slot's, or why there is none.
     pub(super) fn fmt_card_link(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.link, self.max_link) {
+            // NVIDIA and AMD lower the speed while the GPU idles (Gen 2 at P5 on an
+            // RTX 3080), so a slower read with every lane is no slot problem.
+            (Some(l), Some(m)) if l.width == m.width && l.generation < m.generation => write!(
+                f,
+                "  link: {m}, at PCIe {}.0 when read (GPUs lower it while idle)",
+                l.generation
+            )?,
             (Some(l), Some(m)) if l != m => write!(f, "  link: {l}, can train to {m}")?,
             (Some(l), _) => write!(f, "  link: {l}")?,
             (None, _) if self.behind_switch => {
