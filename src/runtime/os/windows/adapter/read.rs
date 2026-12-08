@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use super::kinds::{
-    AdapterKind, Budget, Hags, Node, NodeEngine, NodeFlags, PciIds, Physical, Segments, UmdApi,
-    UserModeDriver,
+    AdapterKind, Budget, Hags, MemoryModel, Node, NodeEngine, NodeFlags, PciIds, Physical,
+    Segments, UmdApi, UserModeDriver,
 };
 use crate::pci::{DriverVersion, PciAddress};
 use crate::runtime::error::{Error, Result};
@@ -55,6 +55,12 @@ pub(super) fn hags(h: Handle) -> Option<Hags> {
     query_value(h, Qai::Wddm27Caps, 0u32)
         .ok()
         .map(Hags::from_raw)
+}
+
+pub(super) fn memory_model(h: Handle) -> Option<MemoryModel> {
+    query_value(h, Qai::Wddm20Caps, 0u32)
+        .ok()
+        .map(MemoryModel::from_raw)
 }
 
 pub(super) fn segments(h: Handle) -> Option<Segments> {

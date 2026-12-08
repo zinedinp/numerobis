@@ -26,8 +26,8 @@ pub(crate) mod kinds;
 mod read;
 
 pub use kinds::{
-    AdapterKind, Budget, Hags, Node, NodeEngine, NodeFlags, PciIds, Physical, Segments, UmdApi,
-    UserModeDriver,
+    AdapterKind, Budget, Hags, MemoryModel, Node, NodeEngine, NodeFlags, PciIds, Physical,
+    Segments, UmdApi, UserModeDriver,
 };
 
 /// An adapter handle, closed on drop.
@@ -48,6 +48,11 @@ impl OpenAdapter {
 
     pub(crate) fn handle(&self) -> Handle {
         self.0
+    }
+
+    /// [`Adapter::memory_model`] of this adapter.
+    pub(crate) fn memory_model(&self) -> Option<MemoryModel> {
+        read::memory_model(self.0)
     }
 }
 
@@ -156,6 +161,8 @@ pub struct Adapter {
     pub driver: Option<DriverVersion>,
     /// Hardware-accelerated GPU scheduling (WDDM 2.7 and later).
     pub hags: Option<Hags>,
+    /// `GpuMmu` or `IoMmu` (WDDM 2.0 and later).
+    pub memory_model: Option<MemoryModel>,
     pub segments: Option<Segments>,
     /// The physical adapters (one, unless GPUs are linked).
     pub physical: Vec<Physical>,
@@ -178,6 +185,7 @@ impl Adapter {
             wddm: read::wddm(h),
             driver: read::driver(h),
             hags: read::hags(h),
+            memory_model: read::memory_model(h),
             segments: read::segments(h),
             physical: read::physical(h, count),
             nodes: read::nodes(h, count),
@@ -199,6 +207,15 @@ impl Adapter {
             .iter()
             .find(|u| u.api == api)
             .map(|u| u.path.as_path())
+    }
+
+    /// [`driver`](Self::driver) as the vendor's tools count it (NVIDIA
+    /// `621.47`, Intel `101.9175`); `None` where it does not follow from the
+    /// INF numbering.
+    #[must_use]
+    pub fn vendor_driver(&self) -> Option<DriverVersion> {
+        let vendor = pci::Vendor::from_pci(self.ids()?.vendor);
+        pci::vendor_driver_version(vendor, self.driver?)
     }
 
     /// Vendor and architecture by the PCI ids.

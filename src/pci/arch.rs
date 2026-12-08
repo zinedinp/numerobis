@@ -100,6 +100,18 @@ impl Architecture {
             Self::Unknown => return None,
         })
     }
+
+    /// `Some(false)` where the architecture has no resizable BAR, for OSes
+    /// that don't show the capability (Windows): NVIDIA before Ampere. No
+    /// `Some(true)`: a capable chip may still lack it in its firmware (the
+    /// first RTX 30 cards needed a VBIOS update).
+    #[must_use]
+    pub fn resizable_bar(self) -> Option<bool> {
+        match self {
+            Self::Nvidia(arch) if arch < NvidiaArch::Ampere => Some(false),
+            _ => None,
+        }
+    }
 }
 
 /// The decimal model number that follows `prefix` in `name` (`"G52"` after

@@ -63,11 +63,17 @@ fn wddm_adapter(a: &numerobis::wddm::Adapter) {
     let name = a.name.as_deref().unwrap_or("(no name)");
     println!("wddm {:#x}: {name} [{}]", a.luid, a.kind);
     let wddm = a.wddm.map_or_default(|(ma, mi)| format!("WDDM {ma}.{mi}"));
-    let driver = a.driver.map_or_default(|d| format!(", driver {d}"));
+    let driver = match (a.vendor_driver(), a.driver) {
+        (Some(own), Some(inf)) => format!(", driver {own} (INF {inf})"),
+        (_, inf) => inf.map_or_default(|d| format!(", driver {d}")),
+    };
     let hags = a
         .hags
         .map_or_default(|h| format!(", HAGS supported {} enabled {}", h.supported, h.enabled));
     println!("    {wddm}{driver}{hags}");
+    if let Some(m) = a.memory_model {
+        println!("    memory model: {m}");
+    }
     a.physical.iter().for_each(|p| wddm_physical(a, p));
     wddm_memory(a);
     for n in &a.nodes {

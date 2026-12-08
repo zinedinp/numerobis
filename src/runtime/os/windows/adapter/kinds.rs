@@ -5,7 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::runtime::os::windows::types::{
-    DeviceIds, EngineType, UmdVersion, adapter_type, node_flags, wddm_2_7,
+    DeviceIds, EngineType, UmdVersion, adapter_type, node_flags, wddm_2_0, wddm_2_7,
 };
 
 /// PCI ids, as the graphics kernel reports them.
@@ -118,6 +118,44 @@ impl Hags {
             enabled: v & wddm_2_7::HW_SCH_ENABLED != 0,
             enabled_by_default: v & wddm_2_7::HW_SCH_ENABLED_BY_DEFAULT != 0,
         }
+    }
+}
+
+/// How the GPU addresses memory (`D3DKMT_WDDM_2_0_CAPS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MemoryModel {
+    /// `GpuMmu`: the GPU translates its own virtual addresses, and a process
+    /// reserves and maps GPU VA ranges (discrete GPUs).
+    pub gpu_mmu: bool,
+    /// `IoMmu`: the GPU uses the CPU's addresses through the IOMMU.
+    pub io_mmu: bool,
+    /// 64-bit atomics in GPU memory.
+    pub atomics_64bit: bool,
+}
+
+impl MemoryModel {
+    pub(crate) fn from_raw(v: u32) -> MemoryModel {
+        MemoryModel {
+            gpu_mmu: v & wddm_2_0::GPU_MMU_SUPPORTED != 0,
+            io_mmu: v & wddm_2_0::IO_MMU_SUPPORTED != 0,
+            atomics_64bit: v & wddm_2_0::SUPPORT_64BIT_ATOMICS != 0,
+        }
+    }
+}
+
+impl fmt::Display for MemoryModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let model = match (self.gpu_mmu, self.io_mmu) {
+            (true, true) => "GpuMmu and IoMmu",
+            (true, false) => "GpuMmu",
+            (false, true) => "IoMmu",
+            (false, false) => "no GPU virtual memory",
+        };
+        f.write_str(model)?;
+        if self.atomics_64bit {
+            f.write_str(", 64-bit atomics")?;
+        }
+        Ok(())
     }
 }
 

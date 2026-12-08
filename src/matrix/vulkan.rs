@@ -187,24 +187,38 @@ pub struct Comparison {
     pub matched: Vec<(Mma, &'static Mma)>,
     /// Type combinations of the table the driver does not report at all.
     pub hidden: Vec<&'static Mma>,
+    /// Reported entries the hardware lacks and drivers are known to expose
+    /// anyway ([`Engine::driver_only`]), with that entry.
+    pub driver_only: Vec<(Mma, &'static Mma)>,
     /// Reported entries no instruction of the table explains.
     pub unexplained: Vec<Mma>,
 }
 
 /// Sets `reported` (from [`Properties::mma`]) next to `engine`'s table. An
 /// entry matches an instruction of the same formats whose tile it is made
-/// of (a driver may tile several instructions into one cooperative matrix).
+/// of (a driver may tile several instructions into one cooperative matrix);
+/// failing that, a known driver-only combination of the same formats.
 #[must_use]
 pub fn compare(engine: Engine, reported: &[Mma]) -> Comparison {
     let mut matched = Vec::new();
+    let mut driver_only = Vec::new();
     let mut unexplained = Vec::new();
     for r in reported {
+        let known = || {
+            engine
+                .driver_only()
+                .iter()
+                .find(|d| d.takes(r.a, r.b, r.acc))
+        };
         match engine
             .mmas()
             .find(|t| t.takes(r.a, r.b, r.acc) && r.shape.is_made_of(t.shape))
         {
             Some(t) => matched.push((*r, t)),
-            None => unexplained.push(*r),
+            None => match known() {
+                Some(d) => driver_only.push((*r, d)),
+                None => unexplained.push(*r),
+            },
         }
     }
     let mut hidden: Vec<&'static Mma> = Vec::new();
@@ -218,6 +232,7 @@ pub fn compare(engine: Engine, reported: &[Mma]) -> Comparison {
         engine,
         matched,
         hidden,
+        driver_only,
         unexplained,
     }
 }
@@ -240,6 +255,15 @@ impl fmt::Display for Comparison {
                 f,
                 "  in the hardware, not exposed by the driver: {}",
                 names.join(", ")
+            )?;
+        }
+        for (r, d) in &self.driver_only {
+            writeln!(
+                f,
+                "  exposed by the driver, not in the hardware: {} {}: {}",
+                types(r),
+                r.shape,
+                d.instr
             )?;
         }
         for r in &self.unexplained {

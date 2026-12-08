@@ -15,6 +15,9 @@ pub struct Driver {
     /// On Linux the module's own (`/sys/module/<module>/version`), which
     /// `nvidia` has and in-tree drivers (`amdgpu`, `i915`, `xe`) lack.
     pub version: Option<DriverVersion>,
+    /// The same version as the vendor's tools count it (Windows; NVIDIA
+    /// `621.47`, Intel `101.9175`; see [`vendor_driver_version`](crate::pci::vendor_driver_version)).
+    pub vendor_version: Option<DriverVersion>,
     /// The driver's date (Windows, `DEVPKEY_Device_DriverDate`).
     pub date: Option<Date>,
 }
@@ -28,15 +31,19 @@ impl Driver {
 }
 
 impl fmt::Display for Driver {
-    /// `amdgpu`, `32.0.101.9175 of 2025-10-20`.
+    /// `amdgpu`, `101.9175 (INF 32.0.101.9175) of 2025-10-20`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut sep = "";
         if let Some(module) = &self.module {
             f.write_str(module)?;
             sep = " ";
         }
-        if let Some(version) = self.version {
-            write!(f, "{sep}{version}")?;
+        match (self.vendor_version, self.version) {
+            (Some(own), Some(inf)) => write!(f, "{sep}{own} (INF {inf})")?,
+            (_, Some(inf)) => write!(f, "{sep}{inf}")?,
+            _ => {}
+        }
+        if self.version.is_some() {
             sep = " ";
         }
         if let Some(date) = self.date {
@@ -121,6 +128,12 @@ mod tests {
             ..Driver::default()
         };
         assert_eq!(windows.to_string(), "32.0.101.9175 of 2025-10-20");
+        let nvidia = Driver {
+            vendor_version: DriverVersion::parse("621.47"),
+            version: DriverVersion::parse("32.0.16.2147"),
+            ..Driver::default()
+        };
+        assert_eq!(nvidia.to_string(), "621.47 (INF 32.0.16.2147)");
         let linux = Driver {
             module: Some("amdgpu".into()),
             ..Driver::default()

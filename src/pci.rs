@@ -19,7 +19,7 @@ pub use arch::{
     AdrenoArch, AmdArch, Architecture, IntelArch, MaliArch, NvidiaArch, PowerVrArch, TtArch,
     acpi_device_chars, acpi_device_id,
 };
-pub use driver::{DriverOs, DriverVersion, driver_version};
+pub use driver::{DriverOs, DriverVersion, driver_version, vendor_driver_version};
 pub use vendor::{Vendor, vendor_id};
 
 /// A GPU or card known by its PCI ids.

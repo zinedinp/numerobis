@@ -290,6 +290,17 @@ impl Engine {
         self.families().iter().flat_map(|family| family.iter())
     }
 
+    /// Type combinations drivers are known to expose without an instruction
+    /// of this engine (NVIDIA's bf16 on Turing). Never a route: what they
+    /// run is the driver's, not the table's.
+    #[must_use]
+    pub const fn driver_only(self) -> &'static [Mma] {
+        match self {
+            Self::TensorCore(g) => g.driver_only(),
+            _ => &[],
+        }
+    }
+
     /// The first instruction for exactly these formats.
     #[must_use]
     pub fn find(self, a: Format, b: Format, acc: Format) -> Option<&'static Mma> {
@@ -302,7 +313,11 @@ impl Engine {
         match self {
             // Through Vulkan cooperative matrices on the B580: what the
             // driver exposes matches, and those four ran (`matrix_probe`).
-            Self::Xmx(intel::Xmx::Xe2) => Support::WINDOWS_TESTED,
+            // Turing the same on the RTX 2070 SUPER (driver 621.47; its bf16
+            // is `driver_only`).
+            Self::Xmx(intel::Xmx::Xe2) | Self::TensorCore(nvidia::TensorCore::Turing) => {
+                Support::WINDOWS_TESTED
+            }
             _ => Support::UNTESTED,
         }
     }

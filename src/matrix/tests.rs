@@ -264,6 +264,58 @@ mod vulkan {
         assert_eq!(c.matched[0].1.shape, Shape::new(16, 8, 16));
     }
 
+    /// The RTX 2070 SUPER's list, driver 621.47 (Windows): `(m, n, k, a, b,
+    /// acc)` in the driver's order.
+    const RTX_2070_SUPER: [(u32, u32, u32, i32, i32, i32); 17] = {
+        use component::{BFLOAT16, FLOAT16, FLOAT32, SINT8, SINT32, UINT8, UINT32};
+        [
+            (16, 16, 16, FLOAT16, FLOAT16, FLOAT16),
+            (16, 8, 16, FLOAT16, FLOAT16, FLOAT16),
+            (16, 8, 8, FLOAT16, FLOAT16, FLOAT16),
+            (16, 16, 16, FLOAT16, FLOAT16, FLOAT32),
+            (16, 8, 16, FLOAT16, FLOAT16, FLOAT32),
+            (16, 8, 8, FLOAT16, FLOAT16, FLOAT32),
+            (16, 16, 32, UINT8, UINT8, UINT32),
+            (16, 16, 32, UINT8, UINT8, SINT32),
+            (16, 16, 32, UINT8, SINT8, SINT32),
+            (16, 16, 32, SINT8, UINT8, SINT32),
+            (16, 16, 32, SINT8, SINT8, SINT32),
+            (16, 8, 32, UINT8, UINT8, UINT32),
+            (16, 8, 32, UINT8, UINT8, SINT32),
+            (16, 8, 32, UINT8, SINT8, SINT32),
+            (16, 8, 32, SINT8, UINT8, SINT32),
+            (16, 8, 32, SINT8, SINT8, SINT32),
+            (16, 16, 16, BFLOAT16, BFLOAT16, FLOAT32),
+        ]
+    };
+
+    #[test]
+    fn turings_bf16_is_the_drivers_not_the_hardwares() {
+        let reported: Vec<Mma> = RTX_2070_SUPER
+            .iter()
+            .map(|&(m, n, k, a, b, acc)| {
+                let mut p = Properties::new(m, n, k, a, acc);
+                p.b = b;
+                p.mma(32).expect("known")
+            })
+            .collect();
+        let turing = Engine::TensorCore(nvidia::TensorCore::Turing);
+        let c = compare(turing, &reported);
+        assert!(c.unexplained.is_empty(), "{c}");
+        assert_eq!(c.matched.len(), 16);
+        assert_eq!(c.driver_only.len(), 1);
+        assert_eq!(c.driver_only[0].0.a, f::BF16);
+        assert!(
+            c.to_string()
+                .contains("exposed by the driver, not in the hardware")
+        );
+        // No route ever goes through it.
+        assert!(turing.find(f::BF16, f::BF16, f::F32).is_none());
+        // On Ampere the same entry is an instruction.
+        let ampere = compare(Engine::TensorCore(nvidia::TensorCore::Ampere), &reported);
+        assert_eq!(ampere.driver_only, []);
+    }
+
     #[test]
     fn component_types_round_trip() {
         for engine in Engine::ALL {

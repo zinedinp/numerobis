@@ -125,7 +125,8 @@ pub enum ResizableBar {
     /// 4G Decoding" and "Resizable BAR" in the firmware. `max` is the
     /// largest size the card offers.
     Inactive { max: u64 },
-    /// The card has no resizable-BAR capability.
+    /// The card has no resizable-BAR capability: its config space says so
+    /// (Linux), or its architecture has none (NVIDIA before Ampere).
     NotCapable,
     /// The aperture is small and the OS does not say whether the card could
     /// do more (Windows).
@@ -233,7 +234,10 @@ impl Gpu {
         if self.card_full_access() == Some(true) {
             return ResizableBar::Active;
         }
-        match self.resizable_bar_capable() {
+        let capable = self
+            .resizable_bar_capable()
+            .or_else(|| self.ids.architecture.resizable_bar());
+        match capable {
             Some(true) => ResizableBar::Inactive {
                 max: self
                     .aperture()
@@ -382,6 +386,14 @@ mod tests {
             Some(vram),
         );
         assert_eq!(off.resizable_bar(), ResizableBar::Unknown);
+        // The same on NVIDIA: Turing (RTX 2070 SUPER) has none, Ampere
+        // (RTX 3080) may, its firmware decides.
+        let nvidia = |device| Gpu {
+            ids: crate::pci::Gpu::from_pci(0x10DE, device),
+            ..off.clone()
+        };
+        assert_eq!(nvidia(0x1E84).resizable_bar(), ResizableBar::NotCapable);
+        assert_eq!(nvidia(0x2206).resizable_bar(), ResizableBar::Unknown);
         let hidden = Gpu {
             ranges_hidden: true,
             ..gpu(Vec::new(), Some(12 << 30))

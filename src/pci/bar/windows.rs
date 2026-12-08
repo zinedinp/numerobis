@@ -221,8 +221,8 @@ fn string_property(inst: u32, key: &DevPropKey) -> Option<String> {
     Some(narrow(&w))
 }
 
-/// The installed driver's version and date.
-fn driver(inst: u32) -> Driver {
+/// The installed driver's version (and the vendor's own count of it) and date.
+fn driver(inst: u32, vendor: pci::Vendor) -> Driver {
     let date = match property(inst, &DRIVER_DATE) {
         Some((DEVPROP_TYPE_FILETIME, b)) => b
             .try_into()
@@ -230,9 +230,11 @@ fn driver(inst: u32) -> Driver {
             .and_then(|b| Date::from_filetime(u64::from_le_bytes(b))),
         _ => None,
     };
+    let version = string_property(inst, &DRIVER_VERSION).and_then(|v| DriverVersion::parse(&v));
     Driver {
         module: None,
-        version: string_property(inst, &DRIVER_VERSION).and_then(|v| DriverVersion::parse(&v)),
+        version,
+        vendor_version: version.and_then(|v| pci::vendor_driver_version(vendor, v)),
         date,
     }
 }
@@ -490,7 +492,7 @@ pub(super) fn scan() -> io::Result<Vec<Gpu>> {
             vis_vram: None,
             gtt: None,
             system_ram: None,
-            driver: driver(inst),
+            driver: driver(inst, ids.vendor),
             ranges_hidden,
         });
     }

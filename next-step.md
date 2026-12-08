@@ -180,8 +180,59 @@ ist der erste echte Test dort.
     aber IDs, Speicher und Engines der B580. Für die Geräteauswahl deshalb
     nach `kind.render()` filtern. Keine Engine der B580 meldet
     User-Mode-Submission.
-- **Als Nächstes: Schritt 19**, also RAII und Code in `device.rs` und
-  `fence.rs` (die Layouts stehen schon).
+- (Erledigt, siehe unten:) Schritt 19 mit RAII in `device.rs` und
+  `fence.rs`.
+
+## Stand auf Windows (2026-12-09, RTX 2070 SUPER)
+
+Die B580 ist ausgebaut. Im Rechner steckt jetzt eine **RTX 2070 SUPER**
+(Turing TU104, `10de:1e84`, CC 7.5, Treiber 621.47 = INF 32.0.16.2147,
+PCIe 3.0 x16, 256-MiB-BAR). Das ist der erste NVIDIA-Lauf unter Windows;
+vorher lief NVIDIA nur unter Linux. Turing hat keinen Raw-Tier (der fängt
+bei `sm_80` an), der Raw-Kern läuft hier also nicht.
+
+- **Erkennung korrigiert:**
+  - Treiberversion: NVIDIAs Vulkan-Packung ist unter Windows zweiteilig
+    (`621.47`, `pci::driver_version`). `pci::vendor_driver_version`
+    rechnet die INF-Nummer in die Herstellerform um (NVIDIA
+    `32.0.16.2147` → `621.47`, Intel `32.0.101.9175` → `101.9175`).
+    Probe, `pci::bar` und Vulkan zeigen jetzt dieselbe Zahl
+    (`wddm::Adapter::vendor_driver`, `bar::Driver::vendor_version`).
+  - ReBAR: Windows zeigt die Fähigkeit nicht. Jetzt füllt
+    `Architecture::resizable_bar()` die Lücke: NVIDIA vor Ampere ergibt
+    „not capable“ statt „unknown“. Ein positives „capable“ gibt es aus
+    der Architektur nie, denn die Firmware entscheidet.
+  - Matrix: Der Turing-Treiber meldet `bf16 x bf16 -> f32 16x16x16`, das
+    `sm_75` nicht in Hardware kann. Das steht jetzt in einer eigenen
+    Tabelle (`Engine::driver_only`, `Comparison::driver_only`), nicht in
+    der HW-Tabelle und nie in einer Route. `matrix_probe` endet mit 0.
+    f16/i8/u8 laufen bit-identisch zum Mock (f16→f32 4096³: 9,2 TFLOPS).
+    Turing-Tabelle ist damit `WINDOWS_TESTED`.
+- **Schritt 19, der herstellerneutrale Teil, läuft live auf der NVIDIA:**
+  - `os/windows/device.rs`: `Device` (öffnet den Adapter selbst und merkt
+    sich das Speichermodell) und `PagingQueue` mit ihrer Fence.
+  - `os/windows/fence.rs`: `FenceView` (Wert über das CPU-Mapping, Wait
+    mit Timeout über ein Event) und `MonitoredFence` (create, CPU-Signal).
+    Der Test weckt einen Wait auch aus einem anderen Thread.
+  - `os/windows/event.rs`: das Win32-Event für `hAsyncEvent`.
+  - `os/windows/va.rs`: `VaRange` reserviert und gibt frei.
+  - Neu: `KMTQAITYPE_WDDM_2_0_CAPS` → `wddm::MemoryModel`
+    (`GpuMmu`/`IoMmu`, Bits gegen den Header geprüft). Die NVIDIA ist
+    `GpuMmu`. Der Basic Render Driver ist `IoMmu` und lehnt
+    `ReserveGpuVirtualAddress` mit `STATUS_INVALID_PARAMETER` ab; jetzt
+    kommt dort vorher `Unsupported`.
+  - Geprüft auf x64 und i686 (live).
+- **Noch offen in Schritt 19:**
+  - Allokationen: `CreateAllocation2` braucht Treiberdaten im
+    Herstellerformat. Herstellerneutral geht nur die Standard-Allokation
+    `EXISTINGHEAP` (`D3DKMT_CREATESTANDARDALLOCATION`). Damit danach Map,
+    `MakeResident`, Paging-Fence und Lock.
+  - Context und HW-Queue: brauchen ebenfalls Treiberdaten, also erst mit
+    einem Hersteller-Backend (Phase 8).
+- **Als Nächstes:** die `EXISTINGHEAP`-Allokation, danach die
+  CUDA-Erkennung über `nvcuda.dll` (Driver API von Hand aus der
+  NVIDIA-Doku, zur Laufzeit geladen). Sie liefert Geräte, CC, LUID und
+  PCI, abgeglichen mit WDDM und Vulkan. Danach das `cuda`-Backend.
 
 ## Phase 5: Herstellerneutrales Windows (D3DKMT)
 

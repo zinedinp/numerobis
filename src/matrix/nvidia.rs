@@ -55,6 +55,14 @@ const TURING: &[Mma] = mmas![
     U4, U4 -> I32, 8 8 32, WARP, "mma.sync.aligned.m8n8k32.u4.u4";
 ];
 
+/// What NVIDIA's Vulkan driver reports on Turing without a Tensor Core
+/// instruction (621.47, Windows, RTX 2070 SUPER): bf16 -> f32, though
+/// `mma.sync` takes bf16 only from `sm_80`. Not hardware: the driver runs
+/// it some other way.
+const TURING_DRIVER: &[Mma] = mmas![
+    BF16, BF16 -> F32, 16 16 16, WARP, "driver (no bf16 mma before sm_80)";
+];
+
 const AMPERE: &[Mma] = mmas![
     F16, F16 -> F32, 16 8 16, WARP, "mma.sync.aligned.m16n8k16.f32.f16";
     F16, F16 -> F16, 16 8 16, WARP, "mma.sync.aligned.m16n8k16.f16.f16";
@@ -148,6 +156,16 @@ impl TensorCore {
             Self::Hopper => &[HOPPER, AMPERE, ADA_FP8],
             Self::Blackwell => &[TCGEN05, AMPERE, ADA_FP8],
             Self::BlackwellGeForce => &[AMPERE, ADA_FP8, SM120],
+        }
+    }
+
+    /// Type combinations a driver exposes beyond the hardware
+    /// ([`Engine::driver_only`](super::Engine::driver_only)).
+    #[must_use]
+    pub const fn driver_only(self) -> &'static [Mma] {
+        match self {
+            Self::Turing => TURING_DRIVER,
+            _ => &[],
         }
     }
 

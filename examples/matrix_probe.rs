@@ -20,7 +20,7 @@
 //! (`NUMEROBIS_NO_VALIDATION=1` skips the validation layer,
 //! `NUMEROBIS_MATRIX_SIZE=4096` sets the timed size). Exits non-zero on a
 //! wrong result, an entry the table does not explain, or a validation error.
-//! Windows: tested (Intel Arc B580). Linux: untested.
+//! Windows: tested (Intel Arc B580, NVIDIA RTX 2070 SUPER). Linux: untested.
 
 #![allow(
     clippy::too_many_lines,

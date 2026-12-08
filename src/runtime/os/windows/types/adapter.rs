@@ -89,6 +89,8 @@ pub(crate) enum Qai {
     DriverVersion = 13,
     /// `D3DKMT_ADAPTERTYPE`, a `u32` of [`adapter_type`] bits.
     AdapterType = 15,
+    /// `D3DKMT_WDDM_2_0_CAPS`, a `u32` of [`wddm_2_0`] bits.
+    Wddm20Caps = 24,
     /// [`NodeMetadata`].
     NodeMetadata = 25,
     /// `D3DKMT_PHYSICAL_ADAPTER_COUNT`, a `u32`.
@@ -281,6 +283,19 @@ pub(crate) mod adapter_type {
     pub(crate) const COMPUTE_ONLY: u32 = 1 << 11;
     pub(crate) const PROTOTYPE: u32 = 1 << 12;
     pub(crate) const RUNTIME_POWER_MANAGEMENT: u32 = 1 << 13;
+}
+
+/// Bits of `D3DKMT_WDDM_2_0_CAPS`: the memory model and a few features.
+pub(crate) mod wddm_2_0 {
+    pub(crate) const SUPPORT_64BIT_ATOMICS: u32 = 1 << 0;
+    /// The GPU translates its own virtual addresses: processes reserve and
+    /// map GPU VA ranges.
+    pub(crate) const GPU_MMU_SUPPORTED: u32 = 1 << 1;
+    /// The GPU uses the CPU's addresses through the IOMMU.
+    pub(crate) const IO_MMU_SUPPORTED: u32 = 1 << 2;
+    pub(crate) const FLIP_OVERWRITE_SUPPORTED: u32 = 1 << 3;
+    pub(crate) const SUPPORT_CONTEXTLESS_PRESENT: u32 = 1 << 4;
+    pub(crate) const SUPPORT_SURPRISE_REMOVAL: u32 = 1 << 5;
 }
 
 /// Bits of `D3DKMT_WDDM_2_7_CAPS`: hardware-accelerated GPU scheduling (HAGS).
@@ -496,7 +511,9 @@ mod tests {
             ),
             ("KMTQAITYPE_KMD_DRIVER_VERSION", q(Qai::KmdDriverVersion)),
             ("KMTQAITYPE_DRIVER_DESCRIPTION", q(Qai::DriverDescription)),
+            ("KMTQAITYPE_WDDM_2_0_CAPS", q(Qai::Wddm20Caps)),
             ("KMTQAITYPE_WDDM_2_7_CAPS", q(Qai::Wddm27Caps)),
+            ("sizeof(D3DKMT_WDDM_2_0_CAPS)", 4),
             ("KMTUMDVERSION_DX9", UmdVersion::Dx9.raw().into()),
             ("KMTUMDVERSION_DX10", UmdVersion::Dx10.raw().into()),
             ("KMTUMDVERSION_DX11", UmdVersion::Dx11.raw().into()),
@@ -549,6 +566,14 @@ mod tests {
                 ComputeOnly = t::COMPUTE_ONLY,
                 Prototype = t::PROTOTYPE,
                 RuntimePowerManagement = t::RUNTIME_POWER_MANAGEMENT,
+            },
+            "D3DKMT_WDDM_2_0_CAPS" => {
+                Support64BitAtomics = wddm_2_0::SUPPORT_64BIT_ATOMICS,
+                GpuMmuSupported = wddm_2_0::GPU_MMU_SUPPORTED,
+                IoMmuSupported = wddm_2_0::IO_MMU_SUPPORTED,
+                FlipOverwriteSupported = wddm_2_0::FLIP_OVERWRITE_SUPPORTED,
+                SupportContextlessPresent = wddm_2_0::SUPPORT_CONTEXTLESS_PRESENT,
+                SupportSurpriseRemoval = wddm_2_0::SUPPORT_SURPRISE_REMOVAL,
             },
             "D3DKMT_WDDM_2_7_CAPS" => {
                 HwSchSupported = wddm_2_7::HW_SCH_SUPPORTED,
