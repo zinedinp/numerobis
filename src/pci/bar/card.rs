@@ -405,22 +405,36 @@ mod tests {
             Some(vram),
         );
         assert_eq!(old.resizable_bar(), ResizableBar::NotCapable);
-        // Only the aperture's sizes count. An RTX 3080's BARs 0 and 3
-        // (registers, 32 MiB) are resizable too; BAR 1 maps VRAM.
-        let sysfs = |aperture: u64, mask: &str| {
-            vec![
-                bar(Some(0), 0xDD00_0000, 16 << 20, parse_resize_mask("10")),
-                bar(Some(1), 0xF8_0000_0000, aperture, parse_resize_mask(mask)),
-                bar(Some(3), 0xFC_0000_0000, 32 << 20, parse_resize_mask("20")),
-            ]
+        // Only the aperture's sizes count, wherever it sits and whatever
+        // else is resizable: NVIDIA (VRAM at BAR 1, registers at 0 and a
+        // 32 MiB window at 3 resizable too, as on an RTX 3080), AMD (VRAM at
+        // 0, doorbells at 2), Intel Arc (registers at 0, VRAM at 2).
+        let mib = 1 << 20;
+        let shapes = [
+            (1, &[(0, 16 * mib, "10"), (3, 32 * mib, "20")][..]),
+            (0, &[(2, 2 * mib, "2"), (5, mib, "")]),
+            (2, &[(0, 16 * mib, "10")]),
+        ];
+        let sysfs = |i: u8, size, mask| {
+            let base = 0xF0_0000_0000 + (u64::from(i) << 36);
+            bar(Some(i), base, size, parse_resize_mask(mask))
         };
-        let fixed = gpu(sysfs(256 << 20, "0"), Some(10 << 30));
-        assert_eq!(fixed.resizable_bar_capable(), Some(false));
-        assert_eq!(fixed.resizable_bar(), ResizableBar::NotCapable);
-        let off = gpu(sysfs(256 << 20, "7fc0"), Some(10 << 30));
-        assert_eq!(off.resizable_bar(), ResizableBar::Inactive { max: 16 << 30 });
-        let on = gpu(sysfs(16 << 30, "7fc0"), Some(10 << 30));
-        assert_eq!(on.resizable_bar(), ResizableBar::Active);
+        for (at, others) in shapes {
+            let card = |aperture, mask| {
+                let mut bars = vec![sysfs(at, aperture, mask)];
+                bars.extend(others.iter().map(|&(i, size, mask)| sysfs(i, size, mask)));
+                gpu(bars, Some(10 << 30))
+            };
+            let fixed = card(256 * mib, "");
+            assert_eq!(fixed.resizable_bar_capable(), Some(false), "BAR {at}");
+            assert_eq!(fixed.resizable_bar(), ResizableBar::NotCapable, "BAR {at}");
+            assert_eq!(
+                card(256 * mib, "7fc0").resizable_bar(),
+                ResizableBar::Inactive { max: 16 << 30 },
+                "BAR {at}"
+            );
+            assert_eq!(card(16 << 30, "7fc0").resizable_bar(), ResizableBar::Active);
+        }
         // VRAM unknown: a large aperture still counts.
         let unknown = gpu(vec![bar(None, 0x40_0000_0000, 8 << 30, vec![])], None);
         assert_eq!(unknown.full_access(), Some(true));

@@ -22,6 +22,9 @@ pub enum Error {
     MissingFirmware { package: String },
     /// The kernel driver is older than the backend needs.
     DriverTooOld { have: String, need: String },
+    /// The kernel driver is a release the backend wasn't checked against,
+    /// on a path whose ABI changes between releases (NVIDIA's RM).
+    DriverUntested { have: String, tested: String },
     /// No device matched the placement request.
     NoDevice,
     /// Argument check failed before anything was submitted.
@@ -46,6 +49,9 @@ impl fmt::Display for Error {
             }
             Error::DriverTooOld { have, need } => {
                 write!(f, "driver too old: have {have}, need {need}")
+            }
+            Error::DriverUntested { have, tested } => {
+                write!(f, "driver untested: have {have}, tested {tested}")
             }
             Error::NoDevice => f.write_str("no matching device"),
             Error::InvalidArgument(s) => write!(f, "invalid argument: {s}"),

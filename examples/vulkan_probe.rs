@@ -635,21 +635,28 @@ fn main() {
                 );
             }
 
-            // The PCI side of the same card.
+            // The PCI side of the same card, with Vulkan's VRAM where the
+            // OS didn't count it (Linux drivers but amdgpu).
             match (info.bar(), plan.memory()) {
-                (Some(gpu), Some(memory)) => println!(
-                    "  pci::bar: {}\n  CPU-visible VRAM: Vulkan {}, {} {}\n  uploads: {}",
-                    gpu.to_string().replace('\n', "\n  "),
-                    bytes(memory.cpu_visible_vram()),
-                    // A GPU sharing system RAM isn't reached through its BAR.
-                    if gpu.shares_system_ram() {
-                        "shared system RAM"
-                    } else {
-                        "PCI aperture"
-                    },
-                    gpu.cpu_visible().map_or_else(|| "unknown".into(), bytes),
-                    gpu.upload_path()
-                ),
+                (Some(gpu), Some(memory)) => {
+                    let gpu = gpu.with_vram(memory.vram());
+                    println!(
+                        "  pci::bar: {}\n  CPU-visible VRAM: Vulkan {}, {} {}\n  uploads: {}",
+                        gpu.to_string().replace('\n', "\n  "),
+                        bytes(memory.cpu_visible_vram()),
+                        // A GPU sharing system RAM isn't reached through its BAR.
+                        if gpu.shares_system_ram() {
+                            "shared system RAM"
+                        } else {
+                            "PCI aperture"
+                        },
+                        gpu.cpu_visible().map_or_else(|| "unknown".into(), bytes),
+                        gpu.upload_path()
+                    );
+                }
+                (None, _) if info.is_software() => {
+                    println!("  pci::bar: none, a CPU (software) device");
+                }
                 (None, _) => match info.soc() {
                     Some(soc) => println!("  pci::bar: not found; the catalogue says {soc}"),
                     None => println!("  pci::bar: no PCI or SoC device matches"),

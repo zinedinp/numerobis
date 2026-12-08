@@ -62,7 +62,8 @@ impl fmt::Display for MemorySpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Segment {
     Laptop,
-    /// Laptops and desktops alike (Apple's Max and Ultra, Strix Halo).
+    /// Laptops and desktops alike (Apple's Max and Ultra, Strix Halo), and
+    /// AMD's socketed desktop chips (Raphael, Granite Ridge).
     Workstation,
     Handheld,
     Phone,
@@ -98,6 +99,16 @@ const fn lp(kind: MemoryKind, speed: u32, bus_widths: &'static [u32]) -> MemoryS
         kind,
         speed,
         bus_widths,
+        or: None,
+    }
+}
+
+/// Two DDR5 DIMM channels, socketed (AM5).
+const fn ddr5(speed: u32) -> MemorySpec {
+    MemorySpec {
+        kind: MemoryKind::Ddr5,
+        speed,
+        bus_widths: &[128],
         or: None,
     }
 }
@@ -395,6 +406,27 @@ pub static SOCS: &[Soc] = &[
         lp_or_ddr5(7500, 5600),
         Laptop,
     ),
+    // AM5 desktop chips: a 2 CU RDNA 2 GPU in the I/O die. Their device
+    // names ("AMD Radeon Graphics", RADV's RAPHAEL_MENDOCINO, "610M") are
+    // Mendocino's too, so by id only.
+    soc(
+        "AMD Raphael (Ryzen 7000 desktop)",
+        AMD,
+        "Radeon Graphics (2 CU)",
+        &[0x164E],
+        &[],
+        ddr5(5200),
+        Workstation,
+    ),
+    soc(
+        "AMD Granite Ridge (Ryzen 9000 desktop)",
+        AMD,
+        "Radeon Graphics (2 CU)",
+        &[0x13C0],
+        &[],
+        ddr5(5600),
+        Workstation,
+    ),
     soc(
         "AMD Strix Halo (Ryzen AI Max)",
         AMD,
@@ -485,6 +517,15 @@ mod tests {
         assert_eq!(name(0x5143, 0x4305_0C01), x_elite);
         assert_eq!(name(0x1002, 0x1681), Some("AMD Rembrandt (Ryzen 6000)"));
         assert_eq!(name(0x1002, 0x1586), Some("AMD Strix Halo (Ryzen AI Max)"));
+        // Desktop Ryzen: Zen 4 and Zen 5.
+        assert_eq!(
+            name(0x1002, 0x164E),
+            Some("AMD Raphael (Ryzen 7000 desktop)")
+        );
+        assert_eq!(
+            name(0x1002, 0x13C0),
+            Some("AMD Granite Ridge (Ryzen 9000 desktop)")
+        );
         assert_eq!(
             name(0x8086, 0x64A0),
             Some("Intel Lunar Lake (Core Ultra 200V)")
@@ -548,7 +589,13 @@ mod tests {
                 "{}",
                 s.name
             );
-            assert!(s.memory.kind.is_low_power(), "{}", s.name);
+            // Soldered low-power memory, socketed only as the alternative;
+            // AM5's desktop chips take DIMMs alone.
+            assert!(
+                s.memory.kind.is_low_power() || s.memory.or.is_none(),
+                "{}",
+                s.name
+            );
             // An id names one SoC only.
             for &id in s.device_ids {
                 let same = SOCS

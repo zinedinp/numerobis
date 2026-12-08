@@ -43,8 +43,11 @@ impl AmdArch {
             // Cezanne, Lucienne, Barcelo.
             0x15D8 | 0x1638 | 0x164C | 0x15E7 => Self::Gcn5,
             0x7310..=0x731F | 0x7340..=0x734F | 0x7360..=0x736F => Self::Rdna1,
-            // Navi 21-24, and the APUs Van Gogh, Rembrandt, Raphael, Mendocino.
-            0x73A0..=0x73FF | 0x7420..=0x743F | 0x163F | 0x1681 | 0x164E | 0x1506 => Self::Rdna2,
+            // Navi 21-24, and the APUs Van Gogh, Rembrandt, Raphael, Mendocino,
+            // Granite Ridge.
+            0x73A0..=0x73FF | 0x7420..=0x743F | 0x163F | 0x1681 | 0x164E | 0x1506 | 0x13C0 => {
+                Self::Rdna2
+            }
             // Navi 31-33, Phoenix.
             0x7440..=0x749F | 0x15BF | 0x15C8 => Self::Rdna3,
             0x150E | 0x1586 => Self::Rdna3_5,
@@ -141,6 +144,8 @@ mod tests {
         assert_eq!(arch(0x15DD), Some(AmdArch::Gcn5)); // Raven Ridge
         assert_eq!(arch(0x1638), Some(AmdArch::Gcn5)); // Cezanne
         assert_eq!(arch(0x73BF), Some(AmdArch::Rdna2)); // RX 6800 XT
+        assert_eq!(arch(0x164E), Some(AmdArch::Rdna2)); // Raphael
+        assert_eq!(arch(0x13C0), Some(AmdArch::Rdna2)); // Granite Ridge
         assert_eq!(arch(0x744C), Some(AmdArch::Rdna3)); // RX 7900 XTX
         assert_eq!(arch(0x7550), Some(AmdArch::Rdna4)); // RX 9070 XT
         assert_eq!(arch(0x0001), None);

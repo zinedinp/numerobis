@@ -17,6 +17,7 @@ use super::sys::{
     SUBC_COMPUTE, TESTED_DRIVERS,
 };
 use crate::engine::{Access, DeviceClass, Engine, FeatureSet};
+use crate::pci::DriverVersion;
 use crate::runtime::Device;
 use crate::runtime::abi::{Launch, lower};
 use crate::runtime::backend::{Arg, Backend, BufId, Fence, KernelId, KernelKey, OpSig};
@@ -81,21 +82,38 @@ fn driver_version() -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
+/// Why the driver `version` isn't opened: [`Error::DriverTooOld`] below
+/// every `tested` one, [`Error::DriverUntested`] otherwise (newer, between
+/// two, unreadable); `None` for a tested one.
+fn refusal(version: &str, tested: &[&str]) -> Option<Error> {
+    if tested.contains(&version) {
+        return None;
+    }
+    let oldest = tested.iter().filter_map(|v| DriverVersion::parse(v)).min();
+    let older = DriverVersion::parse(version)
+        .zip(oldest)
+        .is_some_and(|(have, oldest)| have < oldest);
+    let (have, tested) = (version.to_owned(), tested.join(" or "));
+    Some(if older {
+        Error::DriverTooOld { have, need: tested }
+    } else {
+        Error::DriverUntested { have, tested }
+    })
+}
+
 /// Tries to open every GPU the driver lists; errors are kept for diagnostics
-/// (`examples/probe.rs`). Unknown driver versions are refused unless
-/// `NUMEROBIS_NV_ANY_DRIVER=1` (the RM ABI changes between releases).
+/// (`examples/probe.rs`). Driver versions other than [`TESTED_DRIVERS`] are
+/// refused unless `NUMEROBIS_NV_ANY_DRIVER=1` (the RM ABI changes between
+/// releases).
 #[must_use]
 pub fn probe() -> Vec<Result<Device>> {
     let Some(version) = driver_version() else {
         return Vec::new();
     };
-    if !TESTED_DRIVERS.contains(&version.as_str())
-        && std::env::var_os("NUMEROBIS_NV_ANY_DRIVER").is_none()
+    if std::env::var_os("NUMEROBIS_NV_ANY_DRIVER").is_none()
+        && let Some(refused) = refusal(&version, TESTED_DRIVERS)
     {
-        return vec![Err(Error::DriverTooOld {
-            have: version,
-            need: TESTED_DRIVERS.join(" or "),
-        })];
+        return vec![Err(refused)];
     }
     let list = match Fd::open("/dev/nvidiactl").and_then(|ctl| cards(&ctl)) {
         Ok(l) => l,
@@ -495,5 +513,41 @@ impl Drop for NvBackend {
     fn drop(&mut self) {
         let s = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
         let _ = s.q.wait(s.q.last, Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untested_drivers_are_refused_as_older_or_untested() {
+        let tested = ["620.70.06"];
+        assert_eq!(refusal("620.70.06", &tested), None);
+        assert_eq!(
+            refusal("620.85.02", &tested),
+            Some(Error::DriverUntested {
+                have: "620.85.02".into(),
+                tested: "620.70.06".into()
+            })
+        );
+        assert!(matches!(
+            refusal("580.95.05", &tested),
+            Some(Error::DriverTooOld { .. })
+        ));
+        // Between two tested releases, or unreadable: untested.
+        let two = ["590.44.01", "620.70.06"];
+        assert!(matches!(
+            refusal("600.10.01", &two),
+            Some(Error::DriverUntested { .. })
+        ));
+        assert!(matches!(
+            refusal("devel", &tested),
+            Some(Error::DriverUntested { .. })
+        ));
+        assert_eq!(
+            refusal("620.85.02", &tested).unwrap().to_string(),
+            "driver untested: have 620.85.02, tested 620.70.06"
+        );
     }
 }
