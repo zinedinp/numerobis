@@ -5,7 +5,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::shared::platform_gpus;
-use super::{Driver, Gpu, Link, parse_resize_mask, parse_resource, placement_by};
+use super::{
+    Driver, Gpu, Link, in_virtual_machine, parse_resize_mask, parse_resource, placement_by,
+    root_complex,
+};
 use crate::pci::{self, DriverVersion, PciAddress};
 
 const ROOT: &str = "/sys/bus/pci/devices";
@@ -101,6 +104,7 @@ fn slot_device(dev: &Path, vendor: u32) -> PathBuf {
 
 pub(super) fn scan() -> io::Result<Vec<Gpu>> {
     let mut out = Vec::new();
+    let virtual_machine = in_virtual_machine();
     for entry in fs::read_dir(ROOT)? {
         // A device removed while the scan runs (hot unplug, a VF going
         // away) loses only itself, not the scan.
@@ -133,11 +137,19 @@ pub(super) fn scan() -> io::Result<Vec<Gpu>> {
         out.push(Gpu {
             ids,
             address: at.and_then(|n| n.parse::<PciAddress>().ok()),
-            placement: placement_by(ids, root_bus, aperture, vis_vram),
+            placement: placement_by(
+                ids,
+                root_complex(root_bus, virtual_machine),
+                aperture,
+                vis_vram,
+            ),
             name,
             bars,
             link: link(&slot, "current"),
-            max_link: capped(link(&slot, "max"), slot.parent().and_then(|port| link(port, "max"))),
+            max_link: capped(
+                link(&slot, "max"),
+                slot.parent().and_then(|port| link(port, "max")),
+            ),
             behind_switch: slot != dir,
             own_link: link(&dir, "current"),
             vram: number(&dir, "mem_info_vram_total"),

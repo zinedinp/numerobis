@@ -146,7 +146,10 @@ mod tests {
         assert_eq!(a("FD530"), Some(AdrenoArch::A5xx));
         assert_eq!(a("Adreno (TM) 618"), Some(AdrenoArch::A6xx));
         assert_eq!(a("Turnip Adreno (TM) 740"), Some(AdrenoArch::A7xxGen2));
-        assert_eq!(a("Qualcomm(R) Adreno(TM) X1-85 GPU"), Some(AdrenoArch::A7xxGen2));
+        assert_eq!(
+            a("Qualcomm(R) Adreno(TM) X1-85 GPU"),
+            Some(AdrenoArch::A7xxGen2)
+        );
         assert_eq!(a("Adreno (TM) 790"), None);
         assert_eq!(a("Mali-G52"), None);
     }

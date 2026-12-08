@@ -162,7 +162,11 @@ impl Plan {
     /// Runs the waterfall for `wanted` (every capability when empty).
     #[must_use]
     pub fn new(offer: Offer, wanted: &[Capability], quirks: &[Quirk]) -> Self {
-        let wanted = if wanted.is_empty() { Capability::ALL } else { wanted };
+        let wanted = if wanted.is_empty() {
+            Capability::ALL
+        } else {
+            wanted
+        };
         let outcomes = wanted
             .iter()
             .map(|&cap| {
@@ -245,8 +249,14 @@ mod tests {
             &["GL_ARB_buffer_storage"],
         );
         let plan = Plan::new(o, &[], &[]);
-        assert_eq!(plan.route(Capability::MultiDrawIndirect), Some(Route::Core(GlVersion::gl(4, 3))));
-        assert_eq!(plan.route(Capability::BufferStorage), Some(Route::Extension("GL_ARB_buffer_storage")));
+        assert_eq!(
+            plan.route(Capability::MultiDrawIndirect),
+            Some(Route::Core(GlVersion::gl(4, 3)))
+        );
+        assert_eq!(
+            plan.route(Capability::BufferStorage),
+            Some(Route::Extension("GL_ARB_buffer_storage"))
+        );
         assert!(!plan.has(Capability::ClipControl));
         // No limits given: SSBOs, but not in vertex shaders.
         assert!(plan.has(Capability::StorageBuffer));
@@ -255,11 +265,32 @@ mod tests {
 
     #[test]
     fn es_routes_need_es_versions() {
-        let o = offer("OpenGL ES 3.1 v1.r38p1-01eac0", "ARM", "Mali-G52 MC2", &[])
-            .with_limits(Limits { vertex_storage_blocks: 0, ..Limits::default() });
-        let plan = Plan::new(o, &[Capability::ComputeShader, Capability::StorageInVertex, Capability::TextureBuffer, Capability::MultiDrawIndirect], &[]);
+        let o = offer("OpenGL ES 3.1 v1.r38p1-01eac0", "ARM", "Mali-G52 MC2", &[]).with_limits(
+            Limits {
+                vertex_storage_blocks: 0,
+                ..Limits::default()
+            },
+        );
+        let plan = Plan::new(
+            o,
+            &[
+                Capability::ComputeShader,
+                Capability::StorageInVertex,
+                Capability::TextureBuffer,
+                Capability::MultiDrawIndirect,
+            ],
+            &[],
+        );
         assert!(plan.has(Capability::ComputeShader));
-        assert_eq!(plan.lacking(&[Capability::StorageInVertex, Capability::TextureBuffer, Capability::MultiDrawIndirect]).len(), 3);
+        assert_eq!(
+            plan.lacking(&[
+                Capability::StorageInVertex,
+                Capability::TextureBuffer,
+                Capability::MultiDrawIndirect
+            ])
+            .len(),
+            3
+        );
         assert_eq!(plan.outcomes()[1].1, Verdict::Limited);
     }
 
@@ -267,18 +298,51 @@ mod tests {
     fn quirks_take_out_what_drivers_get_wrong() {
         let quirk = Quirk {
             architecture: Some(Architecture::Intel(IntelArch::Gen7)),
-            ..Quirk::new(Capability::BufferStorage, "persistent mapping is slow there")
+            ..Quirk::new(
+                Capability::BufferStorage,
+                "persistent mapping is slow there",
+            )
         };
-        let ivb = offer("4.6 (Core Profile) Mesa 24.3.1", "Intel", "Mesa Intel(R) HD Graphics 4000 (IVB GT2)", &[]);
+        let ivb = offer(
+            "4.6 (Core Profile) Mesa 24.3.1",
+            "Intel",
+            "Mesa Intel(R) HD Graphics 4000 (IVB GT2)",
+            &[],
+        );
         assert_eq!(ivb.identity.kind, Kind::Hardware);
-        let plan = Plan::new(ivb, &[Capability::BufferStorage], std::slice::from_ref(&quirk));
-        assert_eq!(plan.outcomes()[0].1, Verdict::Quirk("persistent mapping is slow there"));
-        let hsw = offer("4.6 (Core Profile) Mesa 24.3.1", "Intel", "Mesa Intel(R) HD Graphics 4600 (HSW GT2)", &[]);
-        assert!(Plan::new(hsw, &[Capability::BufferStorage], &[quirk]).has(Capability::BufferStorage));
-        let dsa = Quirk { layer: Some(Layer::D3d12), ..Quirk::new(Capability::DirectStateAccess, "broken on GLOn12") };
-        let on12 = offer("4.6 (Compatibility Profile) Mesa 24.3.1", "Microsoft Corporation", "D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)", &[]);
+        let plan = Plan::new(
+            ivb,
+            &[Capability::BufferStorage],
+            std::slice::from_ref(&quirk),
+        );
+        assert_eq!(
+            plan.outcomes()[0].1,
+            Verdict::Quirk("persistent mapping is slow there")
+        );
+        let hsw = offer(
+            "4.6 (Core Profile) Mesa 24.3.1",
+            "Intel",
+            "Mesa Intel(R) HD Graphics 4600 (HSW GT2)",
+            &[],
+        );
+        assert!(
+            Plan::new(hsw, &[Capability::BufferStorage], &[quirk]).has(Capability::BufferStorage)
+        );
+        let dsa = Quirk {
+            layer: Some(Layer::D3d12),
+            ..Quirk::new(Capability::DirectStateAccess, "broken on GLOn12")
+        };
+        let on12 = offer(
+            "4.6 (Compatibility Profile) Mesa 24.3.1",
+            "Microsoft Corporation",
+            "D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)",
+            &[],
+        );
         let plan = Plan::new(on12, &[Capability::DirectStateAccess], &[dsa]);
         assert!(!plan.has(Capability::DirectStateAccess));
-        assert!(plan.to_string().contains("DirectStateAccess: off, broken on GLOn12"));
+        assert!(
+            plan.to_string()
+                .contains("DirectStateAccess: off, broken on GLOn12")
+        );
     }
 }

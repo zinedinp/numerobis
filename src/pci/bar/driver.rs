@@ -99,7 +99,10 @@ mod tests {
     fn filetimes_become_dates() {
         // 1970-01-01 is 11_644_473_600 s after 1601-01-01.
         let epoch = 11_644_473_600 * 10_000_000;
-        assert_eq!(Date::from_filetime(epoch).unwrap().to_string(), "1970-01-01");
+        assert_eq!(
+            Date::from_filetime(epoch).unwrap().to_string(),
+            "1970-01-01"
+        );
         // 2024-02-29: 19_782 days after 1970.
         let leap = epoch + 19_782 * 864_000_000_000;
         assert_eq!(Date::from_filetime(leap).unwrap().to_string(), "2024-02-29");
@@ -110,11 +113,18 @@ mod tests {
     fn drivers_read_as_one_line() {
         let windows = Driver {
             version: DriverVersion::parse("32.0.101.9175"),
-            date: Some(Date { year: 2025, month: 10, day: 20 }),
+            date: Some(Date {
+                year: 2025,
+                month: 10,
+                day: 20,
+            }),
             ..Driver::default()
         };
         assert_eq!(windows.to_string(), "32.0.101.9175 of 2025-10-20");
-        let linux = Driver { module: Some("amdgpu".into()), ..Driver::default() };
+        let linux = Driver {
+            module: Some("amdgpu".into()),
+            ..Driver::default()
+        };
         assert_eq!(linux.to_string(), "amdgpu");
         assert!(!Driver::default().is_known());
     }

@@ -107,7 +107,9 @@ impl Architecture {
 fn model_after(name: &str, prefix: &str) -> Option<u32> {
     let at = name.find(prefix)? + prefix.len();
     let digits: &str = &name[at..];
-    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
     digits[..end].parse().ok()
 }
 
@@ -135,18 +137,27 @@ mod tests {
     #[test]
     fn names_give_the_architecture_without_ids() {
         let a = Architecture::from_name;
-        assert_eq!(a(Vendor::Arm, "Mali-G52 MC2"), Architecture::Mali(MaliArch::Bifrost));
+        assert_eq!(
+            a(Vendor::Arm, "Mali-G52 MC2"),
+            Architecture::Mali(MaliArch::Bifrost)
+        );
         assert_eq!(
             a(Vendor::ImgTec, "PowerVR Rogue GE8320"),
             Architecture::PowerVr(PowerVrArch::Rogue)
         );
-        assert_eq!(a(Vendor::Qualcomm, "Adreno (TM) 506"), Architecture::Adreno(AdrenoArch::A5xx));
+        assert_eq!(
+            a(Vendor::Qualcomm, "Adreno (TM) 506"),
+            Architecture::Adreno(AdrenoArch::A5xx)
+        );
         assert_eq!(
             a(Vendor::Intel, "Mesa Intel(R) HD Graphics 4600 (HSW GT2)"),
             Architecture::Intel(IntelArch::Gen7_5)
         );
         assert_eq!(
-            a(Vendor::Intel, "Mesa DRI Intel(R) Ivybridge Mobile (IVB GT2)"),
+            a(
+                Vendor::Intel,
+                "Mesa DRI Intel(R) Ivybridge Mobile (IVB GT2)"
+            ),
             Architecture::Intel(IntelArch::Gen7)
         );
         assert_eq!(
@@ -154,20 +165,35 @@ mod tests {
             Architecture::Amd(AmdArch::TeraScale2)
         );
         assert_eq!(
-            a(Vendor::Amd, "AMD Radeon RX 580 Series (radeonsi, polaris10, LLVM 17.0.6)"),
+            a(
+                Vendor::Amd,
+                "AMD Radeon RX 580 Series (radeonsi, polaris10, LLVM 17.0.6)"
+            ),
             Architecture::Amd(AmdArch::Gcn4)
         );
         assert_eq!(
-            a(Vendor::Amd, "AMD Radeon 680M (radeonsi, raphael_mendocino, LLVM 17.0.6)"),
+            a(
+                Vendor::Amd,
+                "AMD Radeon 680M (radeonsi, raphael_mendocino, LLVM 17.0.6)"
+            ),
             Architecture::Amd(AmdArch::Rdna2)
         );
         assert_eq!(
             a(Vendor::Amd, "AMD Radeon 890M Graphics (RADV GFX1150)"),
             Architecture::Amd(AmdArch::Rdna3_5)
         );
-        assert_eq!(a(Vendor::Nvidia, "NVC1"), Architecture::Nvidia(NvidiaArch::Fermi));
-        assert_eq!(a(Vendor::Nvidia, "NV124"), Architecture::Nvidia(NvidiaArch::Maxwell));
-        assert_eq!(a(Vendor::Nvidia, "NVE7"), Architecture::Nvidia(NvidiaArch::Kepler));
+        assert_eq!(
+            a(Vendor::Nvidia, "NVC1"),
+            Architecture::Nvidia(NvidiaArch::Fermi)
+        );
+        assert_eq!(
+            a(Vendor::Nvidia, "NV124"),
+            Architecture::Nvidia(NvidiaArch::Maxwell)
+        );
+        assert_eq!(
+            a(Vendor::Nvidia, "NVE7"),
+            Architecture::Nvidia(NvidiaArch::Kepler)
+        );
         assert_eq!(
             a(Vendor::Nvidia, "NVIDIA GeForce GTX 970 (NVK GM204)"),
             Architecture::Nvidia(NvidiaArch::Maxwell)
@@ -181,9 +207,18 @@ mod tests {
     #[test]
     fn proprietary_and_foreign_names_give_none() {
         let a = Architecture::from_name;
-        assert_eq!(a(Vendor::Nvidia, "NVIDIA GeForce GTX 970/PCIe/SSE2"), Architecture::Unknown);
-        assert_eq!(a(Vendor::Nvidia, "NVIDIA GeForce GT 730"), Architecture::Unknown);
-        assert_eq!(a(Vendor::Intel, "Intel(R) Arc(TM) B580 Graphics"), Architecture::Unknown);
+        assert_eq!(
+            a(Vendor::Nvidia, "NVIDIA GeForce GTX 970/PCIe/SSE2"),
+            Architecture::Unknown
+        );
+        assert_eq!(
+            a(Vendor::Nvidia, "NVIDIA GeForce GT 730"),
+            Architecture::Unknown
+        );
+        assert_eq!(
+            a(Vendor::Intel, "Intel(R) Arc(TM) B580 Graphics"),
+            Architecture::Unknown
+        );
         // The vendor gates the tables: a Mali name isn't asked of Intel.
         assert_eq!(a(Vendor::Intel, "Mali-G52 MC2"), Architecture::Unknown);
     }

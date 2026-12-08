@@ -594,10 +594,15 @@ mod tests {
 
     #[test]
     fn drivers_say_what_they_are() {
-        assert!(DriverId::MESA_LLVMPIPE.is_software() && DriverId::GOOGLE_SWIFTSHADER.is_software());
+        assert!(
+            DriverId::MESA_LLVMPIPE.is_software() && DriverId::GOOGLE_SWIFTSHADER.is_software()
+        );
         assert!(!DriverId::NVIDIA_PROPRIETARY.is_software());
         assert!(DriverId::JUICE_PROPRIETARY.is_layered());
-        assert!(DriverId::INTEL_OPEN_SOURCE_MESA.is_mesa() && !DriverId::INTEL_PROPRIETARY_WINDOWS.is_mesa());
+        assert!(
+            DriverId::INTEL_OPEN_SOURCE_MESA.is_mesa()
+                && !DriverId::INTEL_PROPRIETARY_WINDOWS.is_mesa()
+        );
         let gpu = arc();
         assert!(!gpu.is_software());
         assert_eq!(gpu.is_conformant(), Some(true));
@@ -631,14 +636,20 @@ mod tests {
             pci: None,
             ..arc()
         };
-        assert_eq!(mali.gpu().architecture, pci::Architecture::Mali(pci::MaliArch::Bifrost));
+        assert_eq!(
+            mali.gpu().architecture,
+            pci::Architecture::Mali(pci::MaliArch::Bifrost)
+        );
         let nvk = DeviceInfo {
             vendor_id: 0x10DE,
             device_id: 0xFFFF,
             name: "NVIDIA GeForce GTX 970 (NVK GM204)".into(),
             ..arc()
         };
-        assert_eq!(nvk.gpu().architecture, pci::Architecture::Nvidia(pci::NvidiaArch::Maxwell));
+        assert_eq!(
+            nvk.gpu().architecture,
+            pci::Architecture::Nvidia(pci::NvidiaArch::Maxwell)
+        );
     }
 
     #[test]

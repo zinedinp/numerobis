@@ -71,8 +71,8 @@ impl AmdArch {
         Some(match family {
             "R600" | "RV610" | "RV620" | "RV630" | "RV635" | "RV670" | "RS780" | "RS880"
             | "RV710" | "RV730" | "RV740" | "RV770" => Self::TeraScale1,
-            "CEDAR" | "REDWOOD" | "JUNIPER" | "CYPRESS" | "HEMLOCK" | "PALM" | "SUMO"
-            | "SUMO2" | "BARTS" | "TURKS" | "CAICOS" => Self::TeraScale2,
+            "CEDAR" | "REDWOOD" | "JUNIPER" | "CYPRESS" | "HEMLOCK" | "PALM" | "SUMO" | "SUMO2"
+            | "BARTS" | "TURKS" | "CAICOS" => Self::TeraScale2,
             "CAYMAN" | "ARUBA" => Self::TeraScale3,
             "TAHITI" | "PITCAIRN" | "VERDE" | "OLAND" | "HAINAN" => Self::Gcn1,
             "BONAIRE" | "KAVERI" | "KABINI" | "HAWAII" | "MULLINS" => Self::Gcn2,

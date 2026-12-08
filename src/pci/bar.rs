@@ -61,10 +61,11 @@ pub mod shared;
 #[cfg(windows)]
 mod windows;
 
-pub use driver::{Date, Driver};
 pub use card::{Bar, LEGACY_APERTURE, Link, ResizableBar, parse_resize_mask, parse_resource};
+pub use driver::{Date, Driver};
 pub use shared::{
-    is_root_bus, parse_acpi_instance, parse_adreno_compatible, parse_soc_compatible, placement_by,
+    in_virtual_machine, is_root_bus, parse_acpi_instance, parse_adreno_compatible,
+    parse_soc_compatible, placement_by, root_complex,
 };
 
 /// Where this was run: Windows (Intel Arc B580), Linux (AMD Radeon 680M,

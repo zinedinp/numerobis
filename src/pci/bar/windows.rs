@@ -3,7 +3,10 @@
 use std::ffi::c_void;
 use std::io;
 
-use super::{Bar, Date, Driver, Gpu, Link, is_root_bus, parse_acpi_instance, placement_by};
+use super::{
+    Bar, Date, Driver, Gpu, Link, in_virtual_machine, is_root_bus, parse_acpi_instance,
+    placement_by, root_complex,
+};
 use crate::pci::{self, DriverVersion, PciAddress};
 
 const CR_SUCCESS: u32 = 0;
@@ -444,6 +447,7 @@ fn platform_gpus() -> Vec<Gpu> {
 
 pub(super) fn scan() -> io::Result<Vec<Gpu>> {
     let mut out = Vec::new();
+    let virtual_machine = in_virtual_machine();
     for (id, inst) in devices("PCI")? {
         if u32_property(inst, &PCI_BASE_CLASS) != Some(0x03) {
             continue;
@@ -470,7 +474,12 @@ pub(super) fn scan() -> io::Result<Vec<Gpu>> {
         out.push(Gpu {
             ids,
             address,
-            placement: placement_by(ids, on_root_complex(inst), aperture, None),
+            placement: placement_by(
+                ids,
+                root_complex(on_root_complex(inst), virtual_machine),
+                aperture,
+                None,
+            ),
             name: string_property(inst, &DEVICE_DESC),
             bars,
             link: link(slot, &PCI_CURRENT_LINK_SPEED, &PCI_CURRENT_LINK_WIDTH),

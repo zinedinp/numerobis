@@ -24,13 +24,21 @@ impl GlVersion {
     /// Desktop GL `major.minor`.
     #[must_use]
     pub const fn gl(major: u8, minor: u8) -> Self {
-        Self { api: Api::Gl, major, minor }
+        Self {
+            api: Api::Gl,
+            major,
+            minor,
+        }
     }
 
     /// OpenGL ES `major.minor`.
     #[must_use]
     pub const fn es(major: u8, minor: u8) -> Self {
-        Self { api: Api::Es, major, minor }
+        Self {
+            api: Api::Es,
+            major,
+            minor,
+        }
     }
 
     /// Whether this is `other`'s API at `other`'s version or newer.
@@ -80,7 +88,10 @@ impl VersionInfo {
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         let (api, rest) = match text.strip_prefix("OpenGL ES") {
-            Some(rest) => (Api::Es, rest.trim_start_matches(['-', 'C', 'M']).trim_start()),
+            Some(rest) => (
+                Api::Es,
+                rest.trim_start_matches(['-', 'C', 'M']).trim_start(),
+            ),
             None => (Api::Gl, text),
         };
         let number = DriverVersion::parse(rest)?;
@@ -104,7 +115,12 @@ impl VersionInfo {
         } else {
             driver_of(tail)
         };
-        Some(Self { version, profile, driver, mesa })
+        Some(Self {
+            version,
+            profile,
+            driver,
+            mesa,
+        })
     }
 }
 
@@ -128,7 +144,10 @@ fn driver_of(tail: &str) -> Option<DriverVersion> {
         let release = &tail[at + 2..];
         let (r, p) = release.split_once('p')?;
         let p_end = p.find(|c: char| !c.is_ascii_digit()).unwrap_or(p.len());
-        return Some(DriverVersion::new(&[r.parse().ok()?, p[..p_end].parse().ok()?]));
+        return Some(DriverVersion::new(&[
+            r.parse().ok()?,
+            p[..p_end].parse().ok()?,
+        ]));
     }
     // macOS: "INTEL-18.8.16", "NVIDIA-14.0.32", "ATI-4.6.20", "Metal - 88.1".
     if let Some(v) = ["INTEL-", "NVIDIA-", "ATI-", "AMD-", "Metal - "]

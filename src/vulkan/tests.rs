@@ -1165,7 +1165,15 @@ fn device_and_memory_flow_into_the_plan_and_the_ranking() {
     let mut layered = Probe::new(Offer::new(V::V1_3, V::V1_3, []).with_os(Os::Windows), &caps);
     fill(&mut layered, &[(Chain::Vulkan13, "dynamicRendering")]);
     // SAFETY: as above.
-    unsafe { write_properties(&mut layered, 2, 0x10DE, 0x2684, b"Microsoft Direct3D12 (NVIDIA)\0") };
+    unsafe {
+        write_properties(
+            &mut layered,
+            2,
+            0x10DE,
+            0x2684,
+            b"Microsoft Direct3D12 (NVIDIA)\0",
+        )
+    };
     let layered = layered.plan();
     let plans = [integrated, discrete, unknown, layered];
     // Discrete first although it grants less; the unknown device has

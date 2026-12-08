@@ -20,7 +20,9 @@ impl PowerVrArch {
         } else if rest.contains("Rogue")
             || rest.contains("A-Series")
             || rest.contains("B-Series")
-            || ["GE8", "GM9", "GT7", "GX6", "G6"].iter().any(|core| rest.contains(core))
+            || ["GE8", "GM9", "GT7", "GX6", "G6"]
+                .iter()
+                .any(|core| rest.contains(core))
         {
             Some(Self::Rogue)
         } else {

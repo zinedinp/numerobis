@@ -191,7 +191,10 @@ mod tests {
         assert_eq!(v("NVIDIA Corporation"), Some(Vendor::Nvidia));
         assert_eq!(v("ATI Technologies Inc."), Some(Vendor::Amd));
         assert_eq!(v("Advanced Micro Devices, Inc."), Some(Vendor::Amd));
-        assert_eq!(v("Intel Open Source Technology Center"), Some(Vendor::Intel));
+        assert_eq!(
+            v("Intel Open Source Technology Center"),
+            Some(Vendor::Intel)
+        );
         assert_eq!(v("Imagination Technologies"), Some(Vendor::ImgTec));
         assert_eq!(v("Mali-G52 MC2"), Some(Vendor::Arm));
         assert_eq!(v("Adreno (TM) 506"), Some(Vendor::Qualcomm));
@@ -205,12 +208,18 @@ mod tests {
     #[test]
     fn gpu_makers_win_over_wrappers() {
         let v = Vendor::from_name;
-        assert_eq!(v("Mesa Intel(R) UHD Graphics 620 (KBL GT2)"), Some(Vendor::Intel));
+        assert_eq!(
+            v("Mesa Intel(R) UHD Graphics 620 (KBL GT2)"),
+            Some(Vendor::Intel)
+        );
         assert_eq!(
             v("Microsoft Corporation D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)"),
             Some(Vendor::Qualcomm)
         );
-        assert_eq!(v("Microsoft Corporation GDI Generic"), Some(Vendor::Microsoft));
+        assert_eq!(
+            v("Microsoft Corporation GDI Generic"),
+            Some(Vendor::Microsoft)
+        );
         assert_eq!(v("Mesa llvmpipe"), Some(Vendor::Mesa));
     }
 }

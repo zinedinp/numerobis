@@ -237,7 +237,10 @@ mod tests {
         assert_eq!(parse(&[]), []);
         assert_eq!(parse(&[17, 2]), []);
         // No string terminator.
-        assert_eq!(parse(&device(4096, 0x0B, 0x23, 8448, 8448, 16)[..0x5C]).len(), 1);
+        assert_eq!(
+            parse(&device(4096, 0x0B, 0x23, 8448, 8448, 16)[..0x5C]).len(),
+            1
+        );
     }
 
     #[test]

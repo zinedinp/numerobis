@@ -202,28 +202,35 @@ pub(super) fn platform_gpus(root: &std::path::Path) -> Vec<Gpu> {
 
 /// Where a display-class PCI device sits, from what the OS shows:
 ///
+/// - `root_complex`: `Some(true)` for a device on the root bus with no
+///   bridge above it (a root-complex integrated endpoint; Windows also says
+///   so in `DEVPKEY_PciDevice_DeviceType`), which on real hardware is a
+///   chip in the CPU package, whoever made it: Intel's iGPUs at `00:02.0`,
+///   AMD's APUs before Raven Ridge (`00:01.0`, under `radeon` too).
+///   [`Placement::Integrated`]. `None` where the bus says nothing: in a
+///   virtual machine ([`in_virtual_machine`]), whose root bus holds
+///   passed-through cards and virtio-gpu alike.
 /// - `vis_vram` beyond the largest BAR: the CPU reaches more VRAM than any
 ///   aperture maps, so it isn't going through one. `amdgpu` does this for
-///   its APUs, whose carve-out it maps directly. `amdgpu` counters present
-///   without that: a card.
+///   its APUs, whose carve-out it maps directly (behind an internal root
+///   port since Raven Ridge). `amdgpu` counters present without that: a
+///   card.
 /// - The ids of an APU in the [`crate::soc`] catalogue (Windows shows AMD's
 ///   APUs no other way).
-/// - An Intel GPU: `root_complex`, a root-complex integrated endpoint on
-///   the root bus with no bridge above it (Intel iGPUs at `00:02.0`;
-///   Windows also says so in `DEVPKEY_PciDevice_DeviceType`), is
-///   [`Placement::Integrated`]; behind a bridge it is an Arc card.
+/// - An Intel GPU behind a bridge (`Some(false)`): an Arc card, Intel's
+///   iGPUs being on the root bus.
 ///
-/// The root bus alone says nothing for other vendors: a VM puts a
-/// passed-through card or virtio-gpu there, and AMD APUs sit behind an
-/// internal root port anyway. `None` when nothing tells: other integrated
-/// GPUs sit behind a root port like any card.
+/// `None` when nothing tells: other GPUs behind a root port may be either.
 #[must_use]
 pub fn placement_by(
     ids: pci::Gpu,
-    root_complex: bool,
+    root_complex: Option<bool>,
     aperture: Option<u64>,
     vis_vram: Option<u64>,
 ) -> Option<Placement> {
+    if root_complex == Some(true) {
+        return Some(Placement::Integrated);
+    }
     if let Some(vis) = vis_vram {
         let integrated = aperture.is_some_and(|a| vis > a);
         return Some(if integrated {
@@ -235,11 +242,33 @@ pub fn placement_by(
     if crate::soc::find(ids.vendor.id(), ids.device, None).is_some() {
         return Some(Placement::Integrated);
     }
-    (ids.vendor == Vendor::Intel).then_some(if root_complex {
-        Placement::Integrated
-    } else {
-        Placement::Discrete
-    })
+    (ids.vendor == Vendor::Intel && root_complex == Some(false)).then_some(Placement::Discrete)
+}
+
+/// What the root bus says for [`placement_by`]: `on_root_bus` on real
+/// hardware, nothing in a virtual machine.
+#[must_use]
+pub fn root_complex(on_root_bus: bool, virtual_machine: bool) -> Option<bool> {
+    (!virtual_machine).then_some(on_root_bus)
+}
+
+/// Whether this runs under a hypervisor, by the CPU's own word: CPUID leaf
+/// 1, ECX bit 31, which the x86 hypervisors set for their guests (KVM,
+/// Hyper-V, `VMware`, Xen, `VirtualBox`). Windows with virtualization-based
+/// security on runs under Hyper-V too, its devices still on the real root
+/// bus: there this errs toward saying less, not wrong. `false` on other
+/// CPUs, which have no such bit.
+#[must_use]
+pub fn in_virtual_machine() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        const HYPERVISOR: u32 = 1 << 31;
+        std::arch::x86_64::__cpuid(1).ecx & HYPERVISOR != 0
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        false
+    }
 }
 
 /// Whether a Windows instance id is a PCI root bus (`ACPI\PNP0A08`, PCI
@@ -262,11 +291,10 @@ mod tests {
 
     #[test]
     fn placements_are_told_apart() {
-        // Intel iGPU on the root bus; AMD APU behind an internal root port,
-        // whose 1 GiB carve-out amdgpu maps past its 256 MiB BAR; an AMD card
-        // with a 256 MiB BAR the driver counts as the visible part; an Arc
-        // card behind a root port; an AMD or NVIDIA GPU there without
-        // amdgpu: no word.
+        // AMD APU behind an internal root port, whose 1 GiB carve-out
+        // amdgpu maps past its 256 MiB BAR; an AMD card with a 256 MiB BAR
+        // the driver counts as the visible part; an Arc card behind a root
+        // port; an AMD or NVIDIA GPU there without amdgpu: no word.
         let mib = 1 << 20;
         let ids = |vendor, device| pci::Gpu::from_pci(vendor, device);
         let (intel, amd, nvidia) = (
@@ -276,42 +304,54 @@ mod tests {
         );
         let integrated = Some(Placement::Integrated);
         let discrete = Some(Placement::Discrete);
-        assert_eq!(placement_by(intel, true, Some(256 * mib), None), integrated);
+        let (root, port, vm) = (Some(true), Some(false), None);
+        // On real hardware the root bus makes an iGPU, whoever made it: an
+        // Intel iGPU, a Kaveri APU under `radeon` (no `amdgpu` counters).
+        assert_eq!(placement_by(intel, root, Some(256 * mib), None), integrated);
+        let kaveri = ids(0x1002, 0x1304);
         assert_eq!(
-            placement_by(amd, false, Some(256 * mib), Some(1024 * mib)),
+            placement_by(kaveri, root, Some(256 * mib), None),
             integrated
         );
         assert_eq!(
-            placement_by(amd, false, Some(256 * mib), Some(256 * mib)),
+            placement_by(amd, port, Some(256 * mib), Some(1024 * mib)),
+            integrated
+        );
+        assert_eq!(
+            placement_by(amd, port, Some(256 * mib), Some(256 * mib)),
             discrete
         );
         let arc = ids(0x8086, 0xE20B);
-        assert_eq!(placement_by(arc, false, Some(16 << 30), None), discrete);
-        assert_eq!(placement_by(amd, false, Some(256 * mib), None), None);
-        assert_eq!(placement_by(nvidia, false, Some(16 << 30), None), None);
+        assert_eq!(placement_by(arc, port, Some(16 << 30), None), discrete);
+        assert_eq!(placement_by(amd, port, Some(256 * mib), None), None);
+        assert_eq!(placement_by(nvidia, port, Some(16 << 30), None), None);
         // An APU the catalogue knows, without amdgpu (Windows): integrated.
         let strix_halo = ids(0x1002, 0x1586);
         assert_eq!(
-            placement_by(strix_halo, false, Some(256 * mib), None),
+            placement_by(strix_halo, port, Some(256 * mib), None),
             integrated
         );
-        // On a VM's root bus: a passed-through NVIDIA or AMD card (amdgpu
-        // counting its 256 MiB aperture as the visible part), virtio-gpu.
-        assert_eq!(placement_by(nvidia, true, Some(16 << 30), None), None);
+        // In a VM the root bus says nothing: a passed-through NVIDIA or
+        // AMD card (amdgpu counting its 256 MiB aperture as the visible
+        // part), an Arc card, virtio-gpu.
+        assert_eq!(root_complex(true, true), vm);
+        assert_eq!(root_complex(true, false), root);
+        assert_eq!(placement_by(nvidia, vm, Some(16 << 30), None), None);
         assert_eq!(
-            placement_by(amd, true, Some(256 * mib), Some(256 * mib)),
+            placement_by(amd, vm, Some(256 * mib), Some(256 * mib)),
             discrete
         );
+        assert_eq!(placement_by(arc, vm, Some(16 << 30), None), None);
         let virtio = ids(0x1AF4, 0x1050);
-        assert_eq!(placement_by(virtio, true, Some(8 * mib), None), None);
+        assert_eq!(placement_by(virtio, vm, Some(8 * mib), None), None);
         // There, only what tells an iGPU anywhere makes one: an APU's
         // carve-out past its BAR, the catalogue.
         assert_eq!(
-            placement_by(amd, true, Some(256 * mib), Some(1024 * mib)),
+            placement_by(amd, vm, Some(256 * mib), Some(1024 * mib)),
             integrated
         );
         assert_eq!(
-            placement_by(strix_halo, true, Some(256 * mib), None),
+            placement_by(strix_halo, vm, Some(256 * mib), None),
             integrated
         );
         assert!(!Placement::Discrete.shares_system_ram());

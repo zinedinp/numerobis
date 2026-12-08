@@ -163,7 +163,13 @@ mod tests {
                 }
             }
         }
-        assert_eq!(Capability::StorageInVertex.needs(), Needs::VertexStorageBlocks);
-        assert_eq!(Route::Core(GlVersion::es(3, 1)).to_string(), "core in OpenGL ES 3.1");
+        assert_eq!(
+            Capability::StorageInVertex.needs(),
+            Needs::VertexStorageBlocks
+        );
+        assert_eq!(
+            Route::Core(GlVersion::es(3, 1)).to_string(),
+            "core in OpenGL ES 3.1"
+        );
     }
 }

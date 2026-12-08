@@ -44,7 +44,10 @@ impl fmt::Display for Loader {
         match self {
             Self::Missing => f.write_str("no Vulkan loader"),
             Self::NoInstance { version, result } => {
-                write!(f, "Vulkan {version} loader, vkCreateInstance failed ({result})")
+                write!(
+                    f,
+                    "Vulkan {version} loader, vkCreateInstance failed ({result})"
+                )
             }
             Self::Found { version, devices } => {
                 write!(f, "Vulkan {version} loader, {} device(s)", devices.len())
@@ -61,7 +64,8 @@ type EnumerateInstanceExtensionProperties =
 type CreateInstance =
     unsafe extern "system" fn(*const InstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32;
 type DestroyInstance = unsafe extern "system" fn(*mut c_void, *const c_void);
-type EnumeratePhysicalDevices = unsafe extern "system" fn(*mut c_void, *mut u32, *mut *mut c_void) -> i32;
+type EnumeratePhysicalDevices =
+    unsafe extern "system" fn(*mut c_void, *mut u32, *mut *mut c_void) -> i32;
 type GetPhysicalDeviceProperties = unsafe extern "system" fn(*mut c_void, *mut c_void);
 
 const SUCCESS: i32 = 0;
@@ -131,7 +135,10 @@ unsafe fn read(gipa: GetInstanceProcAddr) -> Loader {
         };
         let loader_version = version.unwrap_or(ApiVersion::V1_0);
         let available = match global(c"vkEnumerateInstanceExtensionProperties") {
-            Some(f) => extensions(std::mem::transmute::<Void, EnumerateInstanceExtensionProperties>(f)),
+            Some(f) => extensions(std::mem::transmute::<
+                Void,
+                EnumerateInstanceExtensionProperties,
+            >(f)),
             None => Vec::new(),
         };
         let names: Vec<&CStr> = available
@@ -140,7 +147,10 @@ unsafe fn read(gipa: GetInstanceProcAddr) -> Loader {
             .collect();
         let instance = Instance::new(version, ApiVersion::V1_1, names.iter().copied());
         let Some(create) = global(c"vkCreateInstance") else {
-            return Loader::NoInstance { version: loader_version, result: -1 };
+            return Loader::NoInstance {
+                version: loader_version,
+                result: -1,
+            };
         };
         let create = std::mem::transmute::<Void, CreateInstance>(create);
         let app = ApplicationInfo {
@@ -152,7 +162,8 @@ unsafe fn read(gipa: GetInstanceProcAddr) -> Loader {
             engine_version: 0,
             api_version: instance.api.raw(),
         };
-        let ext_ptrs: Vec<*const c_char> = instance.extensions().iter().map(|e| e.as_ptr()).collect();
+        let ext_ptrs: Vec<*const c_char> =
+            instance.extensions().iter().map(|e| e.as_ptr()).collect();
         let info = InstanceCreateInfo {
             s_type: INSTANCE_CREATE_INFO,
             p_next: std::ptr::null(),
@@ -166,13 +177,19 @@ unsafe fn read(gipa: GetInstanceProcAddr) -> Loader {
         let mut handle = std::ptr::null_mut();
         let result = create(&raw const info, std::ptr::null(), &raw mut handle);
         if result != SUCCESS || handle.is_null() {
-            return Loader::NoInstance { version: loader_version, result };
+            return Loader::NoInstance {
+                version: loader_version,
+                result,
+            };
         }
         let devices = list(gipa, handle, instance.api);
         if let Some(destroy) = gipa(handle, c"vkDestroyInstance".as_ptr()) {
             std::mem::transmute::<Void, DestroyInstance>(destroy)(handle, std::ptr::null());
         }
-        Loader::Found { version: loader_version, devices }
+        Loader::Found {
+            version: loader_version,
+            devices,
+        }
     }
 }
 
@@ -187,7 +204,10 @@ unsafe fn extensions(f: EnumerateInstanceExtensionProperties) -> Vec<ExtensionPr
             return Vec::new();
         }
         let mut out: Vec<ExtensionProperties> = (0..count)
-            .map(|_| ExtensionProperties { name: [0; 256], spec_version: 0 })
+            .map(|_| ExtensionProperties {
+                name: [0; 256],
+                spec_version: 0,
+            })
             .collect();
         let r = f(std::ptr::null(), &raw mut count, out.as_mut_ptr());
         if r != SUCCESS && r != INCOMPLETE {
@@ -201,7 +221,11 @@ unsafe fn extensions(f: EnumerateInstanceExtensionProperties) -> Vec<ExtensionPr
 /// # Safety
 ///
 /// `instance` is live and was created through `gipa` at version `api`.
-unsafe fn list(gipa: GetInstanceProcAddr, instance: *mut c_void, api: ApiVersion) -> Vec<DeviceInfo> {
+unsafe fn list(
+    gipa: GetInstanceProcAddr,
+    instance: *mut c_void,
+    api: ApiVersion,
+) -> Vec<DeviceInfo> {
     // SAFETY: the caller's promise; the two-call idiom; property buffers
     // larger than the structs drivers write.
     unsafe {
@@ -274,7 +298,11 @@ fn open() -> Option<GetInstanceProcAddr> {
 #[cfg(unix)]
 fn open() -> Option<GetInstanceProcAddr> {
     let names: &[&CStr] = if cfg!(target_vendor = "apple") {
-        &[c"libvulkan.1.dylib", c"libvulkan.dylib", c"libMoltenVK.dylib"]
+        &[
+            c"libvulkan.1.dylib",
+            c"libvulkan.dylib",
+            c"libMoltenVK.dylib",
+        ]
     } else {
         &[c"libvulkan.so.1", c"libvulkan.so"]
     };
@@ -303,8 +331,14 @@ mod tests {
     #[test]
     fn loaders_read_as_one_line() {
         assert_eq!(Loader::Missing.to_string(), "no Vulkan loader");
-        let none = Loader::NoInstance { version: ApiVersion::V1_3, result: -9 };
-        assert_eq!(none.to_string(), "Vulkan 1.3 loader, vkCreateInstance failed (-9)");
+        let none = Loader::NoInstance {
+            version: ApiVersion::V1_3,
+            result: -9,
+        };
+        assert_eq!(
+            none.to_string(),
+            "Vulkan 1.3 loader, vkCreateInstance failed (-9)"
+        );
         assert_eq!(none.devices(), &[]);
     }
 

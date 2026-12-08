@@ -87,7 +87,8 @@ impl NvidiaArch {
         ];
         PREFIXES.iter().find_map(|&(prefix, arch)| {
             let number = word.strip_prefix(prefix)?;
-            let chip = (2..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit());
+            let chip =
+                (2..=3).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit());
             chip.then_some(arch)
         })
     }

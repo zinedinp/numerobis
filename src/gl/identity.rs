@@ -66,7 +66,11 @@ impl Identity {
             Kind::Software(_) => Architecture::Unknown,
             _ => Architecture::from_name(vendor, renderer),
         };
-        Self { vendor, architecture, kind }
+        Self {
+            vendor,
+            architecture,
+            kind,
+        }
     }
 }
 
@@ -126,7 +130,10 @@ mod tests {
         assert_eq!(hsw.vendor, Vendor::Intel);
         assert_eq!(hsw.architecture, Architecture::Intel(IntelArch::Gen7_5));
         assert_eq!(hsw.kind, Kind::Hardware);
-        let ivb = id("Intel Open Source Technology Center", "Mesa DRI Intel(R) Ivybridge Mobile (IVB GT2)");
+        let ivb = id(
+            "Intel Open Source Technology Center",
+            "Mesa DRI Intel(R) Ivybridge Mobile (IVB GT2)",
+        );
         assert_eq!(ivb.architecture, Architecture::Intel(IntelArch::Gen7));
         let barts = id("X.Org", "AMD BARTS (DRM 2.50.0 / 6.1.0, LLVM 15.0.7)");
         assert_eq!(barts.vendor, Vendor::Amd);
@@ -139,8 +146,14 @@ mod tests {
         let fermi = id("nouveau", "NVC1");
         assert_eq!(fermi.vendor, Vendor::Nvidia);
         assert_eq!(fermi.architecture, Architecture::Nvidia(NvidiaArch::Fermi));
-        assert_eq!(id("nouveau", "NV124").architecture, Architecture::Nvidia(NvidiaArch::Maxwell));
-        assert_eq!(id("nouveau", "NVE7").architecture, Architecture::Nvidia(NvidiaArch::Kepler));
+        assert_eq!(
+            id("nouveau", "NV124").architecture,
+            Architecture::Nvidia(NvidiaArch::Maxwell)
+        );
+        assert_eq!(
+            id("nouveau", "NVE7").architecture,
+            Architecture::Nvidia(NvidiaArch::Kepler)
+        );
     }
 
     #[test]
@@ -158,7 +171,10 @@ mod tests {
     #[test]
     fn proprietary_desktop_names_leave_the_architecture_to_pci() {
         let intel = id("Intel", "Intel(R) Arc(TM) B580 Graphics");
-        assert_eq!((intel.vendor, intel.architecture), (Vendor::Intel, Architecture::Unknown));
+        assert_eq!(
+            (intel.vendor, intel.architecture),
+            (Vendor::Intel, Architecture::Unknown)
+        );
         let nvidia = id("NVIDIA Corporation", "NVIDIA GeForce GTX 970/PCIe/SSE2");
         assert_eq!(nvidia.vendor, Vendor::Nvidia);
         assert_eq!(nvidia.kind, Kind::Hardware);
@@ -177,16 +193,36 @@ mod tests {
             Kind::Software(Software::GdiGeneric)
         );
         assert_eq!(
-            id("Microsoft Corporation", "D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)").kind,
+            id(
+                "Microsoft Corporation",
+                "D3D12 (Qualcomm(R) Adreno(TM) X1-85 GPU)"
+            )
+            .kind,
             Kind::Layered(Layer::D3d12)
         );
         assert_eq!(
-            id("Google Inc. (Intel)", "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)")
-                .kind,
+            id(
+                "Google Inc. (Intel)",
+                "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+            )
+            .kind,
             Kind::Layered(Layer::Angle)
         );
-        assert_eq!(id("Red Hat", "virgl (Intel(R) UHD Graphics 600)").kind, Kind::Layered(Layer::Virgl));
-        assert_eq!(id("Collabora Ltd", "zink Vulkan 1.3(NVIDIA GeForce RTX 3080 (NVIDIA_PROPRIETARY))").kind, Kind::Layered(Layer::Zink));
-        assert_eq!(id("Apple", "Apple M1").kind, Kind::Layered(Layer::AppleMetal));
+        assert_eq!(
+            id("Red Hat", "virgl (Intel(R) UHD Graphics 600)").kind,
+            Kind::Layered(Layer::Virgl)
+        );
+        assert_eq!(
+            id(
+                "Collabora Ltd",
+                "zink Vulkan 1.3(NVIDIA GeForce RTX 3080 (NVIDIA_PROPRIETARY))"
+            )
+            .kind,
+            Kind::Layered(Layer::Zink)
+        );
+        assert_eq!(
+            id("Apple", "Apple M1").kind,
+            Kind::Layered(Layer::AppleMetal)
+        );
     }
 }
