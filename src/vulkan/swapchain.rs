@@ -148,10 +148,17 @@ impl SurfaceCapabilities {
     #[must_use]
     pub fn extent(&self, window: Extent) -> Option<Extent> {
         let (min, max) = (self.min_image_extent, self.max_image_extent);
-        let extent = self.current().unwrap_or(Extent {
-            width: window.width.clamp(min.width, max.width.max(min.width)),
-            height: window.height.clamp(min.height, max.height.max(min.height)),
-        });
+        let extent = match self.current() {
+            Some(current) => current,
+            // A window of no size at all (the host's word for minimized)
+            // stays without pixels: clamped to the surface's minimum it
+            // would get a 1x1 swapchain instead. One empty axis is clamped.
+            None if window.width == 0 && window.height == 0 => return None,
+            None => Extent {
+                width: window.width.clamp(min.width, max.width.max(min.width)),
+                height: window.height.clamp(min.height, max.height.max(min.height)),
+            },
+        };
         (!extent.is_empty()).then_some(extent)
     }
 
@@ -665,6 +672,7 @@ mod tests {
             wayland.extent(Extent::new(9000, 0)),
             Some(Extent::new(4096, 1))
         );
+        assert_eq!(wayland.extent(Extent::new(0, 0)), None, "minimized");
         let windows = SurfaceCapabilities {
             current_extent: Extent::new(0, 0),
             min_image_extent: Extent::new(0, 0),
