@@ -4,7 +4,7 @@
 //! GPU's render node, buffers at one address for CPU and GPU, one AQL
 //! compute queue (ring, `amd_queue_t`, doorbell, completion signals), copies
 //! on the SDMA engine (a user-mode queue, or the driver's ring; see
-//! [`backend::CopyEngine`]), and
+//! `backend::CopyEngine`), and
 //! the shared Emulated kernels from `kernels/bin/amd`: the specific
 //! `gfx908`, `gfx90a`, `gfx942`, `gfx950`, `gfx1100`, `gfx1200`, and one
 //! generic code object per family for the rest (`gfx9-generic` for Vega,

@@ -102,7 +102,7 @@ fn refusal(version: &str, tested: &[&str]) -> Option<Error> {
 }
 
 /// Tries to open every GPU the driver lists; errors are kept for diagnostics
-/// (`examples/probe.rs`). Driver versions other than [`TESTED_DRIVERS`] are
+/// (`examples/probe.rs`). Driver versions other than `TESTED_DRIVERS` are
 /// refused unless `NUMEROBIS_NV_ANY_DRIVER=1` (the RM ABI changes between
 /// releases).
 #[must_use]

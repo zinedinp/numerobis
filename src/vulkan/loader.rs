@@ -1,7 +1,7 @@
 //! Whether Vulkan is there at all: the loader, its version, and the devices
 //! its drivers list, read through a short-lived instance. For a launcher
 //! that picks the graphics API before the game starts; the game itself goes
-//! through [`Instance`](super::Instance) and [`Probe`](super::Probe).
+//! through [`Instance`] and [`Probe`](super::Probe).
 //!
 //! This is the one place numerobis calls Vulkan itself: it opens the loader
 //! (`vulkan-1.dll`, `libvulkan.so.1`, `libvulkan.1.dylib`), creates an

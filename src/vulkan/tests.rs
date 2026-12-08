@@ -1109,10 +1109,14 @@ unsafe fn write_memory(probe: &mut Probe, vram: u64, visible: u64) {
             m.add(8 + 8 * i).cast::<u32>().write_unaligned(*heap);
         }
         let heaps: [(u64, u32); 3] = [(vram, 1), (32 << 30, 0), (visible, 1)];
+        // VkMemoryHeap: 16 bytes where u64 is 8-aligned, 12 on i386 System V.
+        let stride = 12usize.next_multiple_of(align_of::<u64>());
         m.add(260).cast::<u32>().write_unaligned(3);
         for (i, (size, flags)) in heaps.iter().enumerate() {
-            m.add(264 + 16 * i).cast::<u64>().write_unaligned(*size);
-            m.add(272 + 16 * i).cast::<u32>().write_unaligned(*flags);
+            m.add(264 + stride * i).cast::<u64>().write_unaligned(*size);
+            m.add(272 + stride * i)
+                .cast::<u32>()
+                .write_unaligned(*flags);
         }
     }
 }
@@ -1172,8 +1176,8 @@ fn device_and_memory_flow_into_the_plan_and_the_ranking() {
             0x10DE,
             0x2684,
             b"Microsoft Direct3D12 (NVIDIA)\0",
-        )
-    };
+        );
+    }
     let layered = layered.plan();
     let plans = [integrated, discrete, unknown, layered];
     // Discrete first although it grants less; the unknown device has

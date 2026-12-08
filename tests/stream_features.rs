@@ -361,9 +361,20 @@ fn prime_round_trip_on_a_real_drm_device() {
         handle: u32,
         pad: u32,
     }
-    const CREATE_DUMB: libc::c_ulong = 0xC020_64B2; // DRM_IOWR(0xB2, 32 bytes)
-    const DESTROY_DUMB: libc::c_ulong = 0xC004_64B4; // DRM_IOWR(0xB4, 4 bytes)
-    const GEM_CLOSE: libc::c_ulong = 0x4008_6409; // DRM_IOW(0x09, 8 bytes)
+    /// A 32-bit `_IOC` number as libc's `ioctl` takes it: `c_ulong` with
+    /// glibc, `c_int` with musl.
+    #[allow(
+        clippy::cast_lossless,
+        clippy::cast_possible_wrap,
+        clippy::unnecessary_cast,
+        reason = "the number has 32 bits; musl's c_int takes the same bits"
+    )]
+    const fn req(n: u32) -> libc::Ioctl {
+        n as libc::Ioctl
+    }
+    const CREATE_DUMB: libc::Ioctl = req(0xC020_64B2); // DRM_IOWR(0xB2, 32 bytes)
+    const DESTROY_DUMB: libc::Ioctl = req(0xC004_64B4); // DRM_IOWR(0xB4, 4 bytes)
+    const GEM_CLOSE: libc::Ioctl = req(0x4008_6409); // DRM_IOW(0x09, 8 bytes)
 
     let open = |path: &str| OpenOptions::new().read(true).write(true).open(path).ok();
     let nodes = |prefix: &'static str| {
