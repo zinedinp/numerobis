@@ -23,6 +23,14 @@
     doc = "| `dmabuf` | Linux only: `HostDmabuf`, PRIME helpers, zero-copy sharing with Vulkan/KMS/V4L2 |",
     doc = "| `sync` | Linux only: `SyncFile` / `Timeline`, fences shared with Vulkan semaphores |"
 )]
+#![cfg_attr(
+    windows,
+    doc = "| [`wddm`] | WDDM adapters as the graphics kernel lists them: LUID, PCI ids, driver, HAGS, budgets, engines |"
+)]
+#![cfg_attr(
+    not(windows),
+    doc = "| `wddm` | Windows only: WDDM adapters as the graphics kernel lists them |"
+)]
 //! | [`runtime`] | `Backend` trait, `Device`, `Stream`, `DeviceBuffer`, `CommandList`, `Exactness`, dma-buf, errors |
 //! | [`auto_up`], [`auto_down`], [`tiers`] | tier selection over the vendor ladders |
 //! | [`intel`], [`amd`], [`nvidia`], [`tt`], [`v3d`] | one module per GPU / card vendor |
@@ -115,6 +123,8 @@ pub use keinbonus;
 pub use engine::{Access, DeviceClass, Engine, FeatureSet};
 pub use miraculix::formats::Overflow;
 pub use ops::{Choice, GemmShape};
+#[cfg(windows)]
+pub use runtime::wddm;
 pub use runtime::{
     Bind, CommandList, DEFAULT_TIMEOUT, Device, DeviceBuffer, Error, Exactness, HostCopy, Pending,
     Placement, Result, Stream,

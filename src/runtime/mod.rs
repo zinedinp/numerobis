@@ -10,7 +10,7 @@ pub mod dmabuf;
 pub(crate) mod error;
 #[allow(dead_code, reason = "every raw backend uses a part")]
 pub(crate) mod mem;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[allow(dead_code, reason = "every raw backend uses a part")]
 pub(crate) mod os;
 #[cfg(any(
@@ -27,6 +27,8 @@ pub(crate) mod record;
 pub(crate) mod stream;
 #[cfg(target_os = "linux")]
 pub mod sync;
+#[cfg(windows)]
+pub mod wddm;
 
 pub use backend::{ActKind, Arg, Backend, BufId, Fence, KernelId, KernelKey, OpSig, ResizeMode};
 pub use buffer::{DeviceBuffer, HostCopy};

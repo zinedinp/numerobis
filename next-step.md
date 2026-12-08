@@ -108,7 +108,42 @@ Die Simulator-Tests (`runtime::raw::sim::tests`, Threads und Condvars) und
 `raw_sim` in der Emulated-Suite sind auf Windows **noch nie gelaufen**. Das
 ist der erste echte Test dort.
 
-## Phase 5: Herstellerneutrales Windows (D3DKMT), jetzt dran
+## Stand auf Windows (2026-12-08, Arc B580)
+
+- Einrichtung geprüft: Rust 1.100.1, clang 23.1.6, SDK 10.0.26100.0
+  (`d3dkmthk.h`/`d3dukmdt.h` liegen unter `Include\10.0.26100.0\shared`).
+  **`ocloc` fehlt noch** (erst für Phase 6 nötig).
+- Grün-Check bestanden. Die Simulator-Tests und `raw_sim` laufen auch
+  unter Windows.
+- **Schritt 17 fertig:**
+  - `os/windows/{mod,kmt,types}.rs`. `os/mod.rs` gated `linux`/`drm` auf
+    Linux, `runtime/mod.rs` `os` auf Linux oder Windows.
+  - `abi.rs` kann Windows: MSVC-Triples, Header-Suche im neuesten SDK,
+    clang-Fallback `%ProgramFiles%\LLVM\bin`. Feldnamen per
+    `rust_feld = "CName"`, auch Pfade wie `"NodeData.EngineType"`. Auf
+    Windows prüft er zusätzlich `_Alignof`.
+  - Alle Layouts und Enum-Werte stimmen auf **x64 und i686** mit dem SDK
+    (`cargo test --target i686-pc-windows-msvc --lib -- runtime::os`).
+  - Befund: `D3DKMT_NODEMETADATA`/`DXGK_NODEMETADATA` sind im SDK
+    **byte-gepackt** (78 Byte); die Doku sagt das nicht.
+  - Bitfeld-Positionen (`ADAPTERTYPE`, `WDDM_2_7_CAPS`) lassen sich per
+    `_Static_assert` nicht prüfen. Sie stammen nur aus der Doku.
+- **Schritt 18 fertig:**
+  - `os/windows/adapter.rs` mit `OpenAdapter` (RAII, crate-intern) und
+    öffentlich `numerobis::wddm::{adapters, adapter, Adapter, …}`.
+  - `examples/probe.rs` gibt alles aus. Live auf der B580: LUID, PCI
+    `8086:e20b` an `03:00.0`, WDDM 3.2, Treiber 32.0.101.9175, HAGS an,
+    11,83 GiB VRAM, 15 Nodes (5 = „Compute“, 2/7 = Copy), D3D12-UMD-Pfad,
+    Verknüpfung zu `pci::bar` (16 GiB BAR).
+  - Test: Vulkans `deviceLUID` findet denselben Adapter mit denselben
+    PCI-IDs. DXGI hat im Crate keine Aufzählung, nur `Adapter::luid`
+    (gleiche Form).
+- **Schritt 20 ist erledigt, anders als geplant:** Die Layout-Tests stehen
+  in `types.rs`/`kmt.rs` (`mod tests`), wie bei `drm.rs`. Ein
+  `tests/abi_windows.rs` könnte die crate-internen Typen nicht sehen.
+- **Als Nächstes: Schritt 19** (`device.rs`, `fence.rs`).
+
+## Phase 5: Herstellerneutrales Windows (D3DKMT)
 
 Ort: `numerobis/src/runtime/os/windows/` mit `mod.rs`, `kmt.rs`,
 `types.rs`, `adapter.rs`, `device.rs`, `fence.rs`.
