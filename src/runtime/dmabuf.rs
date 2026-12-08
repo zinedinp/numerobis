@@ -35,10 +35,10 @@
 //! # Ok::<(), numerobis::Error>(())
 //! ```
 
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 
 use crate::runtime::error::{Error, Result, invalid};
-use crate::runtime::os::{Fd, IOC_WRITE, Map, RW, errno, ioc, ioctl_request, iowr};
+use crate::runtime::os::{Fd, IOC_WRITE, Map, RW, drm, errno, ioc, ioctl, ioctl_request};
 
 #[repr(C)]
 struct DmaBufSync {
@@ -59,35 +59,6 @@ struct UdmabufCreate {
 const UDMABUF_CREATE: u64 = ioc(IOC_WRITE, b'u', 0x42, size_of::<UdmabufCreate>());
 const UDMABUF_FLAGS_CLOEXEC: u32 = 1;
 
-#[repr(C)]
-#[derive(Default)]
-struct PrimeHandle {
-    handle: u32,
-    flags: u32,
-    fd: i32,
-}
-const PRIME_HANDLE_TO_FD: u64 = iowr::<PrimeHandle>(b'd', 0x2D);
-const PRIME_FD_TO_HANDLE: u64 = iowr::<PrimeHandle>(b'd', 0x2E);
-const _: () = assert!(size_of::<PrimeHandle>() == 12);
-
-/// `ioctl` on a borrowed descriptor, `EINTR`/`EAGAIN` retried.
-///
-/// # Safety
-/// `arg` must be what the driver expects for `req`.
-unsafe fn ioctl<T>(fd: RawFd, req: u64, arg: *mut T) -> Result<i32> {
-    loop {
-        // SAFETY: forwarded to the caller.
-        let r = unsafe { libc::ioctl(fd, ioctl_request(req), arg) };
-        if r >= 0 {
-            return Ok(r);
-        }
-        match errno() {
-            libc::EINTR | libc::EAGAIN => {}
-            e => return Err(Error::Os(e)),
-        }
-    }
-}
-
 /// GEM `handle` of the DRM device `drm` -> dma-buf (read-write, close-on-exec).
 ///
 /// # Errors
@@ -95,15 +66,7 @@ unsafe fn ioctl<T>(fd: RawFd, req: u64, arg: *mut T) -> Result<i32> {
 /// [`Error::Os`] when the driver refuses the export
 /// (`DRM_IOCTL_PRIME_HANDLE_TO_FD`).
 pub fn prime_export(drm: BorrowedFd<'_>, handle: u32) -> Result<OwnedFd> {
-    let mut p = PrimeHandle {
-        handle,
-        flags: (libc::O_CLOEXEC | libc::O_RDWR) as u32,
-        fd: -1,
-    };
-    // SAFETY: PrimeHandle matches DRM_IOCTL_PRIME_HANDLE_TO_FD.
-    unsafe { ioctl(drm.as_raw_fd(), PRIME_HANDLE_TO_FD, &raw mut p) }?;
-    // SAFETY: the kernel returned a new descriptor we own.
-    Ok(unsafe { OwnedFd::from_raw_fd(p.fd) })
+    drm::prime_handle_to_fd(&drm, handle)
 }
 
 /// dma-buf -> GEM handle on the DRM device `drm` (close it with the driver's
@@ -114,13 +77,7 @@ pub fn prime_export(drm: BorrowedFd<'_>, handle: u32) -> Result<OwnedFd> {
 /// [`Error::Os`] when the driver refuses the import
 /// (`DRM_IOCTL_PRIME_FD_TO_HANDLE`).
 pub fn prime_import(drm: BorrowedFd<'_>, dmabuf: BorrowedFd<'_>) -> Result<u32> {
-    let mut p = PrimeHandle {
-        fd: dmabuf.as_raw_fd(),
-        ..Default::default()
-    };
-    // SAFETY: PrimeHandle matches DRM_IOCTL_PRIME_FD_TO_HANDLE.
-    unsafe { ioctl(drm.as_raw_fd(), PRIME_FD_TO_HANDLE, &raw mut p) }?;
-    Ok(p.handle)
+    drm::prime_fd_to_handle(&drm, &dmabuf)
 }
 
 /// Size in bytes of a dma-buf (or memfd).

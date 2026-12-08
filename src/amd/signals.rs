@@ -10,13 +10,14 @@
 //! otherwise that packet could see the slot re-armed for a later fence and
 //! wait for work queued behind it.
 
-use std::sync::atomic::{Ordering, fence};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering, fence};
 use std::time::{Duration, Instant};
 
 use super::kfd::{Bo, Gpu, Kind};
 use super::sys::signal as sig;
 use crate::runtime::error::{Error, Result};
-use crate::runtime::os::View;
+use crate::runtime::mem::View;
 
 /// Slots per pool.
 pub const SLOTS: u64 = 256;
@@ -25,10 +26,62 @@ pub struct Signals {
     bo: Bo,
     /// Fences handed out so far.
     pub last: u64,
-    /// Highest fence seen signalled.
-    completed: u64,
     /// Per slot: the other engine's fence that waits on this slot's fence.
     consumers: Vec<u64>,
+    progress: Progress,
+}
+
+/// The completion side of a [`Signals`] pool: readable from any thread
+/// without the submission state, as long as the pool lives.
+#[derive(Debug, Clone)]
+pub struct Progress {
+    view: View,
+    /// Fences handed out so far (published by [`Signals::arm`]).
+    last: Arc<AtomicU64>,
+    /// Highest fence seen signalled.
+    completed: Arc<AtomicU64>,
+}
+
+impl Progress {
+    /// Fences handed out so far.
+    pub fn last(&self) -> u64 {
+        self.last.load(Ordering::Acquire)
+    }
+
+    /// Fence `f`'s signal value as it is (0 once done).
+    pub fn value(&self, f: u64) -> i64 {
+        self.view.read64(Signals::slot(f) * sig::SIZE + sig::VALUE) as i64
+    }
+
+    /// Whether fence `f` has signalled. Fence 0 (nothing) always has.
+    pub fn done(&self, f: u64) -> bool {
+        if f <= self.completed.load(Ordering::Acquire) {
+            return true;
+        }
+        if f > self.last() {
+            return false;
+        }
+        // A slot is armed again only after its fence was seen done (and
+        // `completed` then covers it), so the slot still holds `f`.
+        if self.value(f) <= 0 {
+            self.completed.fetch_max(f, Ordering::AcqRel);
+            return true;
+        }
+        false
+    }
+
+    /// The start and end timestamps in fence `f`'s slot, while the slot
+    /// holds it (unchecked: 0 before the engine wrote them).
+    pub fn timestamps_of(&self, f: u64) -> Option<(u64, u64)> {
+        if f == 0 || f + SLOTS <= self.last() {
+            return None;
+        }
+        let at = Signals::slot(f) * sig::SIZE;
+        Some((
+            self.view.read64(at + sig::START_TS),
+            self.view.read64(at + sig::END_TS),
+        ))
+    }
 }
 
 pub(crate) fn view(bo: &Bo) -> View {
@@ -40,11 +93,17 @@ impl Signals {
     ///
     /// As [`Gpu::alloc`].
     pub fn new(gpu: &Gpu) -> Result<Signals> {
+        let bo = gpu.alloc(SLOTS * sig::SIZE as u64, Kind::Gtt)?;
+        let progress = Progress {
+            view: view(&bo),
+            last: Arc::new(AtomicU64::new(0)),
+            completed: Arc::new(AtomicU64::new(0)),
+        };
         Ok(Signals {
-            bo: gpu.alloc(SLOTS * sig::SIZE as u64, Kind::Gtt)?,
+            bo,
             last: 0,
-            completed: 0,
             consumers: vec![0; SLOTS as usize],
+            progress,
         })
     }
 
@@ -66,24 +125,17 @@ impl Signals {
     }
 
     pub(crate) fn value(&self, f: u64) -> i64 {
-        view(&self.bo).read64(Self::slot(f) * sig::SIZE + sig::VALUE) as i64
+        self.progress.value(f)
     }
 
     /// Whether fence `f` has signalled. Fence 0 (nothing) always has.
-    pub fn done(&mut self, f: u64) -> bool {
-        if f <= self.completed {
-            return true;
-        }
-        if f > self.last {
-            return false;
-        }
-        // A slot is re-armed only after its fence was seen done (and then
-        // `completed` covers it), so the slot still holds `f`.
-        if self.value(f) <= 0 {
-            self.completed = f;
-            return true;
-        }
-        false
+    pub fn done(&self, f: u64) -> bool {
+        self.progress.done(f)
+    }
+
+    /// The completion side, for readers without the submission state.
+    pub fn progress(&self) -> Progress {
+        self.progress.clone()
     }
 
     /// Blocks until fence `f` has signalled; `state` describes the engine
@@ -149,6 +201,7 @@ impl Signals {
         v.write64(at + sig::END_TS, 0);
         self.consumers[Self::slot(f)] = 0;
         self.last = f;
+        self.progress.last.store(f, Ordering::Release);
         Ok((f, self.address(f)))
     }
 

@@ -42,7 +42,8 @@ use super::sys::{
     rm_alloc, rm_control, rm_escape, rm_free, status, uvm,
 };
 use crate::runtime::error::{Error, Result};
-use crate::runtime::os::{Fd, Map, RW, View};
+use crate::runtime::mem::View;
+use crate::runtime::os::{Fd, Map, RW};
 
 /// Candidate places for the address reservation: below 1 TiB, because
 /// Ampere/Ada channel resources must sit under `max_channel_va` (2^40), and

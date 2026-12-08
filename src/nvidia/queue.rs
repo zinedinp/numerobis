@@ -3,9 +3,9 @@
 //! One channel group with two channels on the GR runlist: compute
 //! (subchannel 1) and copy (subchannel 4). Every submission waits for the
 //! previous one on a 64-bit timeline semaphore in system memory and releases
-//! the next value, so all work is ordered and a [`Fence`](crate::runtime::Fence)
-//! is just a timeline value. Each submission also writes start/end GPU
-//! timestamps for `elapsed`.
+//! the next value, so all work is ordered on one timeline. [`Completion`]
+//! reads it back without the submission state. Each submission also writes
+//! start/end GPU timestamps for `elapsed`.
 //!
 //! Push buffers, QMDs and constant banks live in a system-memory arena that is
 //! recycled once the GPU has passed every submission in it.
@@ -30,7 +30,8 @@ use super::sys::{
     SUBC_COPY, USERMODE_NOTIFY_CHANNEL_PENDING, method, rm_alloc, rm_control,
 };
 use crate::runtime::error::{Error, Result};
-use crate::runtime::os::View;
+use crate::runtime::mem::View;
+use crate::runtime::raw::poll::poll_until;
 
 const ENTRIES: u32 = 0x8000;
 /// Second channel's offset in the GPFIFO area.
@@ -99,6 +100,34 @@ impl Push<'_> {
             .cpu()
             .write_bytes((va - self.q.arena.va) as usize, bytes);
         Ok(va)
+    }
+}
+
+/// What the GPU reports back: the timeline semaphore and the start/end
+/// timestamps of recent submissions, in the signal page of [`Queues`]
+/// (which must outlive it).
+#[derive(Debug, Clone, Copy)]
+pub struct Completion {
+    signals: View,
+}
+
+impl Completion {
+    /// Current timeline value (last completed submission).
+    pub fn completed(&self) -> u64 {
+        self.signals.read64(SEM_TIMELINE)
+    }
+
+    /// Polls until the timeline reaches `value`.
+    pub fn wait(&self, value: u64, timeout: Duration) -> Result<()> {
+        poll_until(timeout, || Ok(self.completed() >= value))
+    }
+
+    /// GPU start/end timestamps (ns) of submission `value`, if still recorded.
+    pub fn timestamps(&self, value: u64) -> Option<(u64, u64)> {
+        let v = self.signals;
+        let o = TS_BASE + (value % TS_SLOTS) as usize * 32;
+        (v.read64(o) == value && v.read64(o + 16) == value)
+            .then(|| (v.read64(o + 8), v.read64(o + 24)))
     }
 }
 
@@ -234,37 +263,11 @@ impl Queues {
         })
     }
 
-    /// Current timeline value (last completed submission).
-    pub fn completed(&self) -> u64 {
-        self.signals.cpu().read64(SEM_TIMELINE)
-    }
-
-    /// Spins (then sleeps) until the timeline reaches `value`.
-    pub fn wait(&self, value: u64, timeout: Duration) -> Result<()> {
-        let t0 = Instant::now();
-        let mut spins = 0u32;
-        while self.completed() < value {
-            if t0.elapsed() > timeout {
-                return Err(Error::Timeout(timeout));
-            }
-            spins += 1;
-            if spins < 1000 {
-                core::hint::spin_loop();
-            } else if spins < 2000 {
-                std::thread::yield_now();
-            } else {
-                std::thread::sleep(Duration::from_micros(50));
-            }
+    /// The completion side: readable from any thread, without `&mut`.
+    pub fn completion(&self) -> Completion {
+        Completion {
+            signals: self.signals.cpu(),
         }
-        Ok(())
-    }
-
-    /// GPU start/end timestamps (ns) of submission `value`, if still recorded.
-    pub fn timestamps(&self, value: u64) -> Option<(u64, u64)> {
-        let v = self.signals.cpu();
-        let o = TS_BASE + (value % TS_SLOTS) as usize * 32;
-        (v.read64(o) == value && v.read64(o + 16) == value)
-            .then(|| (v.read64(o + 8), v.read64(o + 24)))
     }
 
     fn arena_alloc(&mut self, size: u64, align: u64) -> Result<u64> {
@@ -274,7 +277,7 @@ impl Queues {
                 return Err(Error::InvalidArgument("submission too large".into()));
             }
             // Recycle: everything submitted so far must be done.
-            self.wait(self.last, Duration::from_secs(10))?;
+            self.completion().wait(self.last, Duration::from_secs(10))?;
             at = 0;
         }
         self.head = at + size;

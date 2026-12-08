@@ -8,9 +8,21 @@ pub(crate) mod device;
 #[cfg(target_os = "linux")]
 pub mod dmabuf;
 pub(crate) mod error;
+#[allow(dead_code, reason = "every raw backend uses a part")]
+pub(crate) mod mem;
 #[cfg(target_os = "linux")]
-#[allow(dead_code)]
+#[allow(dead_code, reason = "every raw backend uses a part")]
 pub(crate) mod os;
+#[cfg(any(
+    feature = "nvidia",
+    feature = "amd",
+    feature = "tt",
+    feature = "intel",
+    feature = "mock",
+    test
+))]
+#[allow(dead_code, reason = "every raw backend uses a part")]
+pub(crate) mod raw;
 pub(crate) mod record;
 pub(crate) mod stream;
 #[cfg(target_os = "linux")]
@@ -20,5 +32,8 @@ pub use backend::{ActKind, Arg, Backend, BufId, Fence, KernelId, KernelKey, OpSi
 pub use buffer::{DeviceBuffer, HostCopy};
 pub use device::{Device, Placement};
 pub use error::{Error, Result};
+#[cfg(feature = "mock")]
+#[doc(hidden)]
+pub use raw::sim::device as sim_device;
 pub use record::{Bind, CommandList};
 pub use stream::{DEFAULT_TIMEOUT, Exactness, Pending, Stream};

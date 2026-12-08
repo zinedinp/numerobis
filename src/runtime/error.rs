@@ -31,8 +31,13 @@ pub enum Error {
     InvalidArgument(String),
     /// Malformed kernel binary.
     BadBinary(String),
-    /// A raw syscall/ioctl failed with this errno.
+    /// A raw syscall failed with this platform error code: the errno on
+    /// Unix (a failed ioctl, mmap or open), the Win32 error code on Windows
+    /// (`GetLastError`), as [`std::io::Error::raw_os_error`] gives them.
     Os(i32),
+    /// A Windows kernel-mode thunk (`D3DKMT*`) returned this `NTSTATUS`
+    /// (shown in hex, as `0xc0000017`), when no other variant says more.
+    NtStatus(i32),
 }
 
 impl fmt::Display for Error {
@@ -57,6 +62,7 @@ impl fmt::Display for Error {
             Error::InvalidArgument(s) => write!(f, "invalid argument: {s}"),
             Error::BadBinary(s) => write!(f, "bad kernel binary: {s}"),
             Error::Os(e) => write!(f, "os error {e}"),
+            Error::NtStatus(s) => write!(f, "NTSTATUS {:#010x}", s.cast_unsigned()),
         }
     }
 }
@@ -65,4 +71,16 @@ impl std::error::Error for Error {}
 
 pub(crate) fn invalid(msg: impl Into<String>) -> Error {
     Error::InvalidArgument(msg.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ntstatus_shows_in_hex() {
+        // STATUS_NO_MEMORY
+        let e = Error::NtStatus(0xC000_0017_u32.cast_signed());
+        assert_eq!(e.to_string(), "NTSTATUS 0xc0000017");
+    }
 }

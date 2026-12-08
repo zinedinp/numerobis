@@ -19,7 +19,9 @@
 //! | `signals` | HSA completion signals, shared by both engines |
 //! | `queue` | the AQL queue |
 //! | `sdma` | SDMA packets, the user-mode SDMA queue and the driver's ring |
-//! | `backend` | the [`Backend`](crate::runtime::Backend) implementation |
+//! | `driver` | the raw core's driver: AQL timeline 0, SDMA timeline 1, waits between them |
+//! | `backend` | `AmdBackend`: the raw core over that driver, probing, `CopyEngine` |
+//! | `legacy` | the backend from before the core, until it ran on hardware (`NUMEROBIS_AMD_LEGACY=1`) |
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -39,7 +41,11 @@ pub mod tiers;
 #[cfg(all(feature = "amd", target_os = "linux", target_pointer_width = "64"))]
 pub mod backend;
 #[cfg(all(feature = "amd", target_os = "linux", target_pointer_width = "64"))]
+mod driver;
+#[cfg(all(feature = "amd", target_os = "linux", target_pointer_width = "64"))]
 pub mod kfd;
+#[cfg(all(feature = "amd", target_os = "linux", target_pointer_width = "64"))]
+mod legacy;
 #[cfg(all(feature = "amd", target_os = "linux", target_pointer_width = "64"))]
 mod queue;
 #[cfg(all(feature = "amd", target_os = "linux", target_pointer_width = "64"))]

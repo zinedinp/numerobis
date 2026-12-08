@@ -8,7 +8,8 @@ use std::sync::{Mutex, OnceLock};
 
 use super::sys::{self, mem};
 use crate::runtime::error::{Error, Result};
-use crate::runtime::os::{Fd, Map, RW, View};
+use crate::runtime::mem::View;
+use crate::runtime::os::{Fd, Map, RW};
 
 const TOPOLOGY: &str = "/sys/class/kfd/kfd/topology/nodes";
 

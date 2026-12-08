@@ -18,14 +18,14 @@
 //! [`Stream::wait_timeline`](crate::Stream::wait_timeline) make the next
 //! submission of the stream wait for the point.
 
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::runtime::backend::{Backend, Fence};
 use crate::runtime::error::{Error, Result, invalid};
-use crate::runtime::os::{Fd, errno, iowr};
+use crate::runtime::os::{Fd, drm, errno};
 
 /// A kernel `sync_file` (one dma-fence). Signalled once the fence is.
 #[derive(Debug)]
@@ -100,88 +100,6 @@ fn poll_in(fd: RawFd, timeout: Duration) -> Result<bool> {
     }
 }
 
-// ---- DRM syncobj UAPI (include/uapi/drm/drm.h) ----
-
-#[repr(C)]
-#[derive(Default)]
-struct GetCap {
-    capability: u64,
-    value: u64,
-}
-#[repr(C)]
-#[derive(Default)]
-struct SyncobjCreate {
-    handle: u32,
-    flags: u32,
-}
-#[repr(C)]
-#[derive(Default)]
-struct SyncobjDestroy {
-    handle: u32,
-    pad: u32,
-}
-#[repr(C)]
-#[derive(Default)]
-struct SyncobjHandle {
-    handle: u32,
-    flags: u32,
-    fd: i32,
-    pad: u32,
-    point: u64,
-}
-#[repr(C)]
-#[derive(Default)]
-struct SyncobjTransfer {
-    src_handle: u32,
-    dst_handle: u32,
-    src_point: u64,
-    dst_point: u64,
-    flags: u32,
-    pad: u32,
-}
-#[repr(C)]
-#[derive(Default)]
-struct SyncobjTimelineWait {
-    handles: u64,
-    points: u64,
-    timeout_nsec: i64,
-    count_handles: u32,
-    flags: u32,
-    first_signaled: u32,
-    pad: u32,
-    deadline_nsec: u64,
-}
-#[repr(C)]
-#[derive(Default)]
-struct SyncobjTimelineArray {
-    handles: u64,
-    points: u64,
-    count_handles: u32,
-    flags: u32,
-}
-const _: () = {
-    assert!(size_of::<SyncobjHandle>() == 24);
-    assert!(size_of::<SyncobjTransfer>() == 32);
-    assert!(size_of::<SyncobjTimelineWait>() == 48);
-    assert!(size_of::<SyncobjTimelineArray>() == 24);
-};
-
-const DRM: u8 = b'd';
-const IOCTL_GET_CAP: u64 = iowr::<GetCap>(DRM, 0x0C);
-const IOCTL_SYNCOBJ_CREATE: u64 = iowr::<SyncobjCreate>(DRM, 0xBF);
-const IOCTL_SYNCOBJ_DESTROY: u64 = iowr::<SyncobjDestroy>(DRM, 0xC0);
-const IOCTL_SYNCOBJ_HANDLE_TO_FD: u64 = iowr::<SyncobjHandle>(DRM, 0xC1);
-const IOCTL_SYNCOBJ_FD_TO_HANDLE: u64 = iowr::<SyncobjHandle>(DRM, 0xC2);
-const IOCTL_SYNCOBJ_TIMELINE_WAIT: u64 = iowr::<SyncobjTimelineWait>(DRM, 0xCA);
-const IOCTL_SYNCOBJ_QUERY: u64 = iowr::<SyncobjTimelineArray>(DRM, 0xCB);
-const IOCTL_SYNCOBJ_TRANSFER: u64 = iowr::<SyncobjTransfer>(DRM, 0xCC);
-const IOCTL_SYNCOBJ_TIMELINE_SIGNAL: u64 = iowr::<SyncobjTimelineArray>(DRM, 0xCD);
-const CAP_SYNCOBJ_TIMELINE: u64 = 0x14;
-const EXPORT_SYNC_FILE: u32 = 1;
-const IMPORT_SYNC_FILE: u32 = 1;
-const WAIT_ALL: u32 = 1;
-const WAIT_FOR_SUBMIT: u32 = 2;
-
 /// The DRM node that holds syncobjs: `NUMEROBIS_SYNCOBJ_NODE`, else the first
 /// render node with timeline support. Syncobjs are DRM-core objects; the
 /// GPU behind the node does no work for them.
@@ -194,12 +112,7 @@ fn drm_node() -> Result<Arc<Fd>> {
         paths.extend((128..192).map(|i| format!("/dev/dri/renderD{i}")));
         for p in paths {
             let Ok(fd) = Fd::open(&p) else { continue };
-            let mut cap = GetCap {
-                capability: CAP_SYNCOBJ_TIMELINE,
-                value: 0,
-            };
-            // SAFETY: GetCap matches DRM_IOCTL_GET_CAP.
-            if unsafe { fd.ioctl(IOCTL_GET_CAP, &raw mut cap) }.is_ok() && cap.value != 0 {
+            if drm::get_cap(&fd, drm::CAP_SYNCOBJ_TIMELINE).unwrap_or(0) != 0 {
                 return Ok(Arc::new(fd));
             }
         }
@@ -208,18 +121,6 @@ fn drm_node() -> Result<Arc<Fd>> {
         ))
     })
     .clone()
-}
-
-fn monotonic_ns_after(d: Duration) -> i64 {
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: valid out pointer.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut ts) };
-    let now = i128::from(ts.tv_sec) * 1_000_000_000 + i128::from(ts.tv_nsec);
-    let after = now.saturating_add(i128::try_from(d.as_nanos()).unwrap_or(i128::MAX));
-    i64::try_from(after).unwrap_or(i64::MAX)
 }
 
 /// A DRM timeline syncobj: a 64-bit counter that only grows, the kernel
@@ -236,12 +137,7 @@ pub(crate) struct TimelineInner {
 
 impl Drop for TimelineInner {
     fn drop(&mut self) {
-        let mut d = SyncobjDestroy {
-            handle: self.handle,
-            pad: 0,
-        };
-        // SAFETY: we own the handle.
-        let _ = unsafe { self.node.ioctl(IOCTL_SYNCOBJ_DESTROY, &raw mut d) };
+        let _ = drm::syncobj_destroy(&*self.node, self.handle);
     }
 }
 
@@ -264,15 +160,16 @@ impl Timeline {
     /// [`Error::Unsupported`] without a DRM render node that has
     /// timeline syncobjs, [`Error::Os`] when the kernel refuses the syncobj.
     pub fn new() -> Result<Timeline> {
-        let node = drm_node()?;
-        let mut c = SyncobjCreate::default();
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_CREATE.
-        unsafe { node.ioctl(IOCTL_SYNCOBJ_CREATE, &raw mut c) }?;
+        Timeline::new_on(drm_node()?)
+    }
+
+    /// A new timeline at 0 on the DRM device `node`: syncobj handles belong
+    /// to one file descriptor, so a driver that signals or waits on them in
+    /// its own submit ioctl (xe, amdgpu) needs them on its fd.
+    pub(crate) fn new_on(node: Arc<Fd>) -> Result<Timeline> {
+        let handle = drm::syncobj_create(&*node)?;
         Ok(Timeline {
-            inner: Arc::new(TimelineInner {
-                node,
-                handle: c.handle,
-            }),
+            inner: Arc::new(TimelineInner { node, handle }),
         })
     }
 
@@ -285,17 +182,9 @@ impl Timeline {
     /// timeline syncobjs, [`Error::Os`] when `fd` is not a syncobj.
     pub fn import_fd(fd: BorrowedFd<'_>) -> Result<Timeline> {
         let node = drm_node()?;
-        let mut h = SyncobjHandle {
-            fd: fd.as_raw_fd(),
-            ..Default::default()
-        };
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE.
-        unsafe { node.ioctl(IOCTL_SYNCOBJ_FD_TO_HANDLE, &raw mut h) }?;
+        let handle = drm::syncobj_from_fd(&*node, &fd, 0, 0)?;
         Ok(Timeline {
-            inner: Arc::new(TimelineInner {
-                node,
-                handle: h.handle,
-            }),
+            inner: Arc::new(TimelineInner { node, handle }),
         })
     }
 
@@ -305,19 +194,7 @@ impl Timeline {
     ///
     /// [`Error::Os`] when the kernel refuses the export.
     pub fn export_fd(&self) -> Result<OwnedFd> {
-        let mut h = SyncobjHandle {
-            handle: self.inner.handle,
-            fd: -1,
-            ..Default::default()
-        };
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD.
-        unsafe {
-            self.inner
-                .node
-                .ioctl(IOCTL_SYNCOBJ_HANDLE_TO_FD, &raw mut h)
-        }?;
-        // SAFETY: the kernel returned a new descriptor we own.
-        Ok(unsafe { OwnedFd::from_raw_fd(h.fd) })
+        drm::syncobj_to_fd(&*self.inner.node, self.inner.handle, 0)
     }
 
     /// Signals `value` from the host (must be above the current value).
@@ -326,19 +203,7 @@ impl Timeline {
     ///
     /// [`Error::Os`] when the kernel refuses the signal.
     pub fn signal(&self, value: u64) -> Result<()> {
-        let (h, mut p) = (self.inner.handle, value);
-        let mut a = SyncobjTimelineArray {
-            handles: &raw const h as u64,
-            points: &raw mut p as u64,
-            count_handles: 1,
-            flags: 0,
-        };
-        // SAFETY: arrays of one, alive for the call.
-        unsafe {
-            self.inner
-                .node
-                .ioctl(IOCTL_SYNCOBJ_TIMELINE_SIGNAL, &raw mut a)
-        }
+        drm::syncobj_signal(&*self.inner.node, self.inner.handle, value)
     }
 
     /// Highest signalled value.
@@ -347,16 +212,7 @@ impl Timeline {
     ///
     /// [`Error::Os`] when the query fails.
     pub fn value(&self) -> Result<u64> {
-        let (h, mut p) = (self.inner.handle, 0u64);
-        let mut a = SyncobjTimelineArray {
-            handles: &raw const h as u64,
-            points: &raw mut p as u64,
-            count_handles: 1,
-            flags: 0,
-        };
-        // SAFETY: arrays of one, alive for the call.
-        unsafe { self.inner.node.ioctl(IOCTL_SYNCOBJ_QUERY, &raw mut a) }?;
-        Ok(p)
+        drm::syncobj_query(&*self.inner.node, self.inner.handle)
     }
 
     /// Blocks until `value` is signalled (also when its signal is submitted later).
@@ -366,24 +222,7 @@ impl Timeline {
     /// [`Error::Timeout`] when `value` is not signalled in time,
     /// [`Error::Os`] for other kernel errors.
     pub fn wait(&self, value: u64, timeout: Duration) -> Result<()> {
-        let (h, p) = (self.inner.handle, value);
-        let mut w = SyncobjTimelineWait {
-            handles: &raw const h as u64,
-            points: &raw const p as u64,
-            timeout_nsec: monotonic_ns_after(timeout),
-            count_handles: 1,
-            flags: WAIT_ALL | WAIT_FOR_SUBMIT,
-            ..Default::default()
-        };
-        // SAFETY: arrays of one, alive for the call.
-        match unsafe {
-            self.inner
-                .node
-                .ioctl(IOCTL_SYNCOBJ_TIMELINE_WAIT, &raw mut w)
-        } {
-            Err(Error::Os(libc::ETIME)) => Err(Error::Timeout(timeout)),
-            r => r,
-        }
+        drm::syncobj_wait(&*self.inner.node, &[self.inner.handle], &[value], timeout)
     }
 
     /// The fence of point `value` as a `sync_file` (for `SYNC_FD` consumers).
@@ -395,29 +234,14 @@ impl Timeline {
     /// [`Error::Os`] when point `value` has no fence yet (`ENOENT`/`EINVAL`) or
     /// the export fails.
     pub fn sync_file(&self, value: u64) -> Result<SyncFile> {
-        let tmp = Binary::new(&self.inner.node)?;
-        let mut t = SyncobjTransfer {
-            src_handle: self.inner.handle,
-            dst_handle: tmp.0,
-            src_point: value,
-            ..Default::default()
-        };
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_TRANSFER.
-        unsafe { self.inner.node.ioctl(IOCTL_SYNCOBJ_TRANSFER, &raw mut t) }?;
-        let mut h = SyncobjHandle {
-            handle: tmp.0,
-            flags: EXPORT_SYNC_FILE,
-            fd: -1,
-            ..Default::default()
-        };
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_HANDLE_TO_FD.
-        unsafe {
-            self.inner
-                .node
-                .ioctl(IOCTL_SYNCOBJ_HANDLE_TO_FD, &raw mut h)
-        }?;
-        // SAFETY: new descriptor we own.
-        Ok(SyncFile(unsafe { OwnedFd::from_raw_fd(h.fd) }))
+        let node = &*self.inner.node;
+        let tmp = Binary::new(node)?;
+        drm::syncobj_transfer(node, (self.inner.handle, value), (tmp.0, 0))?;
+        Ok(SyncFile(drm::syncobj_to_fd(
+            node,
+            tmp.0,
+            drm::EXPORT_SYNC_FILE,
+        )?))
     }
 
     /// Makes point `value` signal when `sf` does (Vulkan `SYNC_FD` → timeline).
@@ -426,27 +250,10 @@ impl Timeline {
     ///
     /// [`Error::Os`] when the kernel refuses the import.
     pub fn import_sync_file(&self, value: u64, sf: &SyncFile) -> Result<()> {
-        let tmp = Binary::new(&self.inner.node)?;
-        let mut h = SyncobjHandle {
-            handle: tmp.0,
-            flags: IMPORT_SYNC_FILE,
-            fd: sf.0.as_raw_fd(),
-            ..Default::default()
-        };
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_FD_TO_HANDLE.
-        unsafe {
-            self.inner
-                .node
-                .ioctl(IOCTL_SYNCOBJ_FD_TO_HANDLE, &raw mut h)
-        }?;
-        let mut t = SyncobjTransfer {
-            src_handle: tmp.0,
-            dst_handle: self.inner.handle,
-            dst_point: value,
-            ..Default::default()
-        };
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_TRANSFER.
-        unsafe { self.inner.node.ioctl(IOCTL_SYNCOBJ_TRANSFER, &raw mut t) }
+        let node = &*self.inner.node;
+        let tmp = Binary::new(node)?;
+        drm::syncobj_from_fd(node, &sf.0, tmp.0, drm::IMPORT_SYNC_FILE)?;
+        drm::syncobj_transfer(node, (tmp.0, 0), (self.inner.handle, value))
     }
 }
 
@@ -455,21 +262,13 @@ struct Binary<'a>(u32, &'a Fd);
 
 impl<'a> Binary<'a> {
     fn new(node: &'a Fd) -> Result<Binary<'a>> {
-        let mut c = SyncobjCreate::default();
-        // SAFETY: matches DRM_IOCTL_SYNCOBJ_CREATE.
-        unsafe { node.ioctl(IOCTL_SYNCOBJ_CREATE, &raw mut c) }?;
-        Ok(Binary(c.handle, node))
+        Ok(Binary(drm::syncobj_create(node)?, node))
     }
 }
 
 impl Drop for Binary<'_> {
     fn drop(&mut self) {
-        let mut d = SyncobjDestroy {
-            handle: self.0,
-            pad: 0,
-        };
-        // SAFETY: we own the handle.
-        let _ = unsafe { self.1.ioctl(IOCTL_SYNCOBJ_DESTROY, &raw mut d) };
+        let _ = drm::syncobj_destroy(self.1, self.0);
     }
 }
 

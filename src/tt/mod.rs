@@ -9,7 +9,9 @@
 //! |---|---|
 //! | `sys` | tt-kmd ioctl structs (size-asserted) |
 //! | `card` | device node, TLB windows, NoC word/bulk access |
-//! | `backend` | the [`Backend`](crate::runtime::Backend) implementation |
+//! | `driver` | the raw core's driver: DRAM buffers, host transfers, synchronous launches |
+//! | `backend` | `TtBackend`: the raw core over that driver, probing |
+//! | `legacy` | the backend from before the core, until it ran on a card (`NUMEROBIS_TT_LEGACY=1`) |
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -27,6 +29,10 @@ pub mod tiers;
 pub mod backend;
 #[cfg(all(feature = "tt", target_os = "linux", target_pointer_width = "64"))]
 pub mod card;
+#[cfg(all(feature = "tt", target_os = "linux", target_pointer_width = "64"))]
+mod driver;
+#[cfg(all(feature = "tt", target_os = "linux", target_pointer_width = "64"))]
+mod legacy;
 #[cfg(all(feature = "tt", target_os = "linux", target_pointer_width = "64"))]
 pub(crate) mod sys;
 

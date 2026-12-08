@@ -267,8 +267,8 @@ impl Queue {
 /// What the CP has done about fence `f`, for the trace of a timeout.
 fn state(
     s: &Signals,
-    ring: crate::runtime::os::View,
-    header: crate::runtime::os::View,
+    ring: crate::runtime::mem::View,
+    header: crate::runtime::mem::View,
     f: u64,
 ) -> String {
     let packet = (f.saturating_sub(1) % RING) as usize * 64;

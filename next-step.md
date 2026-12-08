@@ -1,0 +1,242 @@
+# Nächster Schritt: numerobis Raw-Unterbau auf Windows mit Arc B580
+
+Übergabe für die nächste Claude-Sitzung auf dem Windows-Rechner (Intel Arc
+B580). Diese Datei steht für sich: Die Unterhaltung, in der der Plan
+entstand, und das Gedächtnis der Linux-Sitzung sind dort nicht verfügbar.
+
+## Regeln des Nutzers (gelten weiter)
+
+- Antworten auf Deutsch.
+- **Keine Commits.** Versionen und Commits macht der Nutzer selbst.
+- **Nur selbst geschriebener Code.** Kein kopierter oder erzeugter Code aus
+  Mesa, NEO, gmmlib, mingw oder dem Windows SDK. Layouts von Hand aus der
+  Microsoft-Doku (`d3dkmthk`, `d3dukmdt`, `d3dkmdt`) und den öffentlichen
+  Intel-PRMs. Header dürfen zum **Prüfen** dienen (clang `_Static_assert`),
+  nicht als Vorlage.
+- `/mnt/ssd/Minecraft/Melon/Melon-Client/crates/melon-core/src/math/angle.rs`
+  nicht ändern; „nicht alles von Melon übernehmen“.
+- Pakete installiert der Nutzer selbst. Vor dem Löschen außerhalb eigener
+  Scratch-Ordner fragen.
+
+## Was vorher passiert ist (Linux, RTX 3080)
+
+Ziel ist ein universeller Raw-Unterbau, auf dem die einzelnen Aufrufschichten
+sitzen: NVIDIA RM/UVM, AMD KFD, Tenstorrent und später Intel (`xe` unter
+Linux, WDDM unter Windows). Dazu kommt herstellerneutrales Windows über D3DKMT.
+
+Alles liegt **uncommittet** im Arbeitsbaum von `numerobis/`, auf Basis von
+Commit `1048ec8` (Version 0.9.2, `rust-version = "1.100.1"`, miraculix
+0.8.3). Wichtig beim Übertragen: Die **neuen, ungetrackten Dateien** müssen
+mit.
+
+### Fertig
+
+| Phase | Inhalt | Geprüft |
+|---|---|---|
+| 0 | `runtime/os/{mod,linux,drm,abi}.rs`, `runtime/mem.rs` (`View`, OS-neutral), `Error::NtStatus(i32)`, ABI-Prüfung per clang | Linux x86_64, i686, aarch64 (qemu), RTX 3080 |
+| 1 | Kern `runtime/raw/`: `RawBackend<D: Driver>` implementiert `Backend` einmal; Simulator `raw/sim.rs` | 25 Kern-Tests; Emulated-Suite läuft zusätzlich durch den Kern (`tests/common/hostcl.rs::raw_sim`) |
+| 2 | NVIDIA über den Kern (`nvidia/driver.rs`, `NvBackend` ist Newtype) | RTX 3080: 309 Tests grün; Wait blockiert keine Abgabe mehr; Upload 2–5× schneller |
+| 3 | AMD über den Kern (`amd/driver.rs`, `signals::Progress` lock-frei) | nur kompiliert und per Simulator; alter Code in `amd/legacy.rs` |
+| 4 | TT über den Kern (`tt/driver.rs`, `host_io`, synchron) | nur kompiliert; alter Code in `tt/legacy.rs` |
+
+Hardware-Checkliste für AMD, TT, Windows und Intel:
+`numerobis/docs/raw-hw-checklist.md`.
+
+### Der Kern in Kürze (`numerobis/src/runtime/raw/`)
+
+- `driver.rs`: `pub(crate) trait Driver`
+  - Speicher: `alloc(bytes, MemKind{Device, Staging})`, `free`, `addr`,
+    `size`, `cpu() -> Option<View>`.
+  - Kernel und Abgabe: `has_kernel(symbol)`;
+    `submit(&mut Queues, timeline, Work{Nop | Copy(&[Region]) | Launch(&[Item])}, after: &[Point]) -> u64`.
+    `submit` läuft **unter** dem Kern-Lock.
+  - Fertigmeldung: `done`, `wait`, `elapsed`, `elapsed_between` (ohne Lock).
+  - Optional: `host_io`. Dazu `close`, und nur unter Linux `export`,
+    `import`, `sync_file`.
+  - `Info { features, timelines, compute, copies: Copies{Engine(t) | Cpu | HostIo} }`.
+- `backend.rs`: `RawBackend` übernimmt den Rest:
+  - Handle-Tabellen und Bereichsprüfung mit `checked_add`;
+  - je Puffer die letzte Nutzung pro Zeitlinie (daraus die `after`-Punkte)
+    und verzögertes `free`;
+  - Staging-Pool, Chunking (32 MiB) und Retire;
+  - `dispatch_batch` als eine Abgabe;
+  - Selbsttest beim Öffnen: Nop je Zeitlinie, dann 64 Byte hin und zurück;
+  - Geräteverlust bleibt bestehen.
+  - Fence-Kodierung: `(timeline + 1) << 56 | value`; `0xFF << 56` steht für Host-Fences.
+- Weitere Dateien:
+  - `registry.rs` (`open_once(vendor, key, open)`);
+  - `policy.rs` (`DriverPolicy { tested, any_env }`);
+  - `poll.rs`, `owned.rs`, `alloc.rs` (`Ranges`), `staging.rs`;
+  - `trace.rs` (`NUMEROBIS_TRACE=1`).
+- Vendor-Typen sind Newtypes:
+  `pub struct XyBackend(RawBackend<XyDriver>); delegate_backend!(XyBackend);`
+
+### Umgebungsvariablen
+
+| Variable | Wirkung |
+|---|---|
+| `NUMEROBIS_TRACE=1` | jede Abgabe des Kerns auf stderr |
+| `NUMEROBIS_NV_ANY_DRIVER=1` | NVIDIA-Treiber außerhalb `TESTED_DRIVERS` öffnen |
+| `NUMEROBIS_AMD_LEGACY=1` / `NUMEROBIS_TT_LEGACY=1` | alter Backend-Code statt Kern |
+| `NUMEROBIS_AMD_COPY=sdma\|drm\|cpu` | AMD-Kopierweg |
+
+## Einrichtung auf dem Windows-Rechner
+
+1. Rust 1.100.1, Toolchain `x86_64-pc-windows-msvc`, mit Clippy und rustfmt.
+   Zusätzliches Target für Clippy: `aarch64-pc-windows-msvc`.
+2. Visual Studio Build Tools mit **Windows SDK**. `d3dkmthk.h` und
+   `d3dukmdt.h` suchen (je nach SDK/WDK-Version unter `Windows Kits\10\Include\<ver>\um`,
+   `\shared` oder `\km`; mit `dir /s d3dkmthk.h` prüfen).
+3. LLVM/clang (für `tests/common/hostcl.rs` und die ABI-Prüfung).
+   `hostcl.rs` findet `%ProgramFiles%\LLVM\bin\clang.exe` auch ohne PATH.
+4. Aktueller Intel-Arc-Treiber. Für Phase 6 dazu `ocloc` (Intel Compute
+   Runtime für Windows bzw. oneAPI Base Toolkit).
+
+Zuerst prüfen, dass der Stand dort grün ist:
+
+```
+cd numerobis
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --all-targets --all-features --target aarch64-pc-windows-msvc -- -D warnings
+set RUSTDOCFLAGS=-D warnings && cargo doc --no-deps --all-features
+cargo test --all-features
+cargo test
+```
+
+Die Simulator-Tests (`runtime::raw::sim::tests`, Threads und Condvars) und
+`raw_sim` in der Emulated-Suite sind auf Windows **noch nie gelaufen**. Das
+ist der erste echte Test dort.
+
+## Phase 5: Herstellerneutrales Windows (D3DKMT), jetzt dran
+
+Ort: `numerobis/src/runtime/os/windows/` mit `mod.rs`, `kmt.rs`,
+`types.rs`, `adapter.rs`, `device.rs`, `fence.rs`.
+
+Vorbereitung im Bestand:
+
+- `runtime/mod.rs` gated `os` auf `target_os = "linux"`. `os/mod.rs` muss
+  zu `#[cfg(linux)] mod linux` plus `#[cfg(windows)] pub(crate) mod windows`
+  werden, die Linux-Teile (`drm`, Re-Exporte) bleiben Linux-gated.
+- `os/abi.rs` (Testhilfe, nur `cfg(test)`):
+  - Heute ist sie Linux-gebunden: `/usr/include`, Triple aus `cfg`.
+  - Für Windows erweitern: Include-Pfad des SDK und `--target=x86_64-pc-windows-msvc`.
+  - Damit jedes selbst geschriebene Struct gegen den SDK-Header prüfen
+    (Größe, Offsets, Enum-Werte). Bisher ist das Makro `abi_check!`.
+- Vorbilder:
+  - der Windows-Loader-Stil in `src/vulkan/loader.rs` (ca. Zeile 280);
+  - die kleinen D3DKMT-Deklarationen in `examples/xess_probe.rs` (ca. Zeile 98–130):
+    `OpenAdapterFromLuid`, `QueryAdapterInfo`, `UMDRIVERNAME`.
+
+Schritte:
+
+17. **`kmt.rs` und `types.rs`:**
+    - Funktionen **lazy** über `LoadLibraryA("gdi32.dll")` + `GetProcAddress`
+      laden, in einer `OnceLock<Option<Kmt>>`. Kein statischer Import, damit
+      ältere Windows-Builds starten.
+    - Structs selbst schreiben, mit Größen-Asserts je Pointerbreite: EnumAdapters2
+      (EnumAdapters3 optional), OpenAdapterFromLuid, CloseAdapter,
+      QueryAdapterInfo mit ADAPTERTYPE, DRIVERVERSION, ADAPTERADDRESS,
+      PHYSICALADAPTERDEVICEIDS, GETSEGMENTSIZE, WDDM_2_7_CAPS und NODEMETADATA;
+      dazu QueryVideoMemoryInfo.
+    - NTSTATUS → `Error`:
+      - NO_MEMORY und GRAPHICS_NO_VIDEO_MEMORY → `OutOfMemory`;
+      - DEVICE_REMOVED → `DeviceLost`;
+      - TIMEOUT → `Timeout`;
+      - sonst `NtStatus`.
+18. **`adapter.rs`:**
+    - Liefert LUID, PCI-IDs, Busadresse und Segment-Budgets.
+    - Verknüpft LUID mit `pci::bar` (`src/pci/bar/windows.rs`) und den
+      LUIDs von DXGI und Vulkan.
+    - `examples/probe.rs` gibt alles aus. Live auf der B580 prüfen.
+19. **`device.rs` und `fence.rs`** als RAII (Vorlage: `raw/owned.rs`):
+    - CreateDevice, CreatePagingQueue;
+    - CreateSynchronizationObject2 (Monitored Fence) mit Signal und Wait
+      von CPU (mit Event) und GPU;
+    - Reserve/Map/FreeGpuVirtualAddress, MakeResident/Evict;
+    - CreateAllocation2, Lock2, Unlock2, DestroyAllocation2;
+    - CreateContextVirtual, CreateHwQueue, SubmitCommand(ToHwQueue), Escape.
+    - Herstellerneutraler Test: Monitored-Fence-Roundtrip und PagingQueue
+      auf jedem Adapter.
+20. **`tests/abi_windows.rs`** (nur `cfg(windows)`): Layout-Vergleich mit
+    den SDK-Headern. Auf diesem Rechner geht er erstmals wirklich.
+
+Hinweise zur Doku: Die Learn-Seiten haben Slugs **mit Unterstrich**, z. B.
+`learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dkmthk/ns-d3dkmthk-_d3dkmt_enumadapters2`.
+Die Enum-Seite `ne-d3dkmthk-_kmtqueryadapterinfotype` nennt **keine
+Zahlenwerte**, und die Nummerierung hat Lücken. Die Werte deshalb aus dem
+SDK-Header bestätigen, nicht aus der Reihenfolge ableiten. Bereits gelesen:
+
+```
+D3DKMT_ENUMADAPTERS2    { ULONG NumAdapters; D3DKMT_ADAPTERINFO *pAdapters; }
+D3DKMT_ADAPTERINFO      { D3DKMT_HANDLE hAdapter; LUID AdapterLuid; ULONG NumOfSources;
+                          BOOL bPrecisePresentRegionsPreferred; }            // ab Win 8
+D3DKMT_QUERYADAPTERINFO { D3DKMT_HANDLE hAdapter; KMTQUERYADAPTERINFOTYPE Type;
+                          VOID *pPrivateDriverData; UINT PrivateDriverDataSize; }
+D3DKMT_CREATEDEVICE     { union { D3DKMT_HANDLE hAdapter; VOID *pAdapter; };
+                          D3DKMT_CREATEDEVICEFLAGS Flags; D3DKMT_HANDLE hDevice;
+                          VOID *pCommandBuffer; UINT CommandBufferSize;
+                          D3DDDI_ALLOCATIONLIST *pAllocationList; UINT AllocationListSize;
+                          D3DDDI_PATCHLOCATIONLIST *pPatchLocationList; UINT PatchLocationListSize; }
+D3DKMT_CREATESYNCHRONIZATIONOBJECT2 { D3DKMT_HANDLE hDevice;
+                          D3DDDI_SYNCHRONIZATIONOBJECTINFO2 Info; D3DKMT_HANDLE hSyncObject; }
+```
+
+## Phase 6: Intel, OS-neutral (ohne GPU testbar)
+
+21. **ocloc-Build:** `scripts/build-kernels.sh` bekommt einen Intel-Teil (unter
+    Windows ggf. als PowerShell-Variante oder per Git-Bash).
+    - Ausgabe: `kernels/bin/intel/<gerät>-emulated.bin`, gebaut aus
+      `kernels/src/all.cl`.
+    - Flags: `-I kernels/include -cl-std=CL2.0 -cl-fp32-correctly-rounded-divide-sqrt -cl-intel-greater-than-4GB-buffer-required`.
+    - Geräte: tgllp und adl (Xe-LP), dg2, mtl/arl, bmg, lnl, dazu Xe3 (ptl),
+      sofern ocloc es kennt.
+    - `ocloc.version` mitschreiben.
+    - Disassembly prüfen: kein `mad` in Kerneln ohne `nb_fma`.
+22. **`intel/program/{zebin,zeinfo}.rs`:**
+    - ELF mit `machine::INTEL_GT` (vorhanden in `loader/elf.rs`) und ein
+      selbst geschriebener YAML-Teilmengen-Parser für `.ze_info`.
+    - Nur stateless A64. Abgelehnt mit `BadBinary`: unbekannte Payload-Typen,
+      Scratch, SLM, `.data.const`, Relocations.
+    - Test: alle 11 `abi::SYMBOLS` in jeder Datei.
+23. **`intel/cmd/{gen12,gen125,gen20}.rs`** von Hand aus den PRMs:
+    - Jedes Kommando ist ein Struct mit `pack()`/`unpack()`; die PRM-Tabelle
+      steht mit Band und Seite als Kommentar daneben.
+    - Tests: Roundtrip, dazu von Hand nachgerechnete Bitmuster.
+24. **`intel/platform.rs`** nach IP-Version: PAT, MOCS, Threads je EU, SIMD.
+    Unbekanntes wird abgelehnt. Xe3 in `pci/arch/intel.rs` eintragen.
+25. **`intel/encode.rs`:** Vorspann, Walker, Barrieren, Timestamp/Seqno,
+    `MI_BATCH_BUFFER_END`; mit Snapshot-Tests.
+26. **`intel/driver.rs`:** `IntelDriver<T: Transport>` über einem nachgebildeten
+    Transport. Er besitzt das Programm und die Batch-, Indirect- und ISA-Arenen.
+    Alle `STATE_BASE_ADDRESS`-Basen zeigen in ein 4-GiB-ausgerichtetes Fenster W.
+
+## Phase 8: Intel über WDDM (B580, Forschungsschritt)
+
+33. **`intel/wddm/sys.rs`:** selbst geschriebene Deklarationen
+    (ADAPTER_INFO_KMD, PLATFORM_KMD, GT_SYSTEM_INFO, SKU/WA-Tabellen,
+    Context-Private-Data, COMMAND_BUFFER_HEADER, GMM-Parameter). Die Größen
+    zur Laufzeit gegen `KMTQAITYPE_UMDRIVERPRIVATE` prüfen.
+34. **Probe:** Plattform → `IntelArch`; `ftrWddmHwQueues` und HAGS;
+    Allow-List-`DriverPolicy` mit `NUMEROBIS_INTEL_ANY_DRIVER`.
+35. **GMM-Untersuchung:** `igdgmm64.dll` über den UMD-Pfad finden (wie in
+    `examples/xess_probe.rs`), die Exporte lesen, eine lineare
+    Puffer-Ressource anlegen. Das Ergebnis dokumentieren, auch wenn es nicht geht.
+36. **`Transport`:**
+    - W in Heap32, Daten in Standard64KB;
+    - CreateAllocation2 → Map → MakeResident (Paging-Fence abwarten) → Lock2;
+    - Context bzw. HW-Queue, Monitored Fence, COMMAND_BUFFER_HEADER.
+37. Volle Emulated-Suite auf der B580.
+
+## Was auf Linux zurückbleibt
+
+- Phase 7 (`xe`-Transport) braucht Linux mit Intel-GPU, z. B. die B580
+  unter Linux.
+- AMD (680M) und TT: Checkliste in `numerobis/docs/raw-hw-checklist.md`.
+  Danach `amd/legacy.rs` und `tt/legacy.rs` löschen.
+- Änderungen am Kern (`runtime/raw/`) brauchen den NVIDIA-Gegentest auf
+  der RTX 3080. Auf Windows den Kern deshalb möglichst nur erweitern, nicht
+  umbauen.
+- Phase 9: `Device::all` nach PCI-Adresse entdoppeln, README, `platform::Support`,
+  `plan.md` aktualisieren. Offen ist auch noch, die veralteten Zeilen 15 und 21
+  in `plan.md` zu korrigieren (vom Nutzer noch nicht bestätigt).

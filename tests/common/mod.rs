@@ -94,11 +94,12 @@ pub fn devices() -> Vec<numerobis::Device> {
     v
 }
 
-/// Devices that run real kernel code (host build, the Tenstorrent RV32
+/// Devices that run real kernel code (host build, the same through the
+/// raw core's simulated driver, the Tenstorrent RV32
 /// build under qemu when `qemu-riscv32` is installed, and hardware),
 /// compared against the mock oracle in `tests/emulated.rs`.
 pub fn targets() -> Vec<numerobis::Device> {
-    let mut v = vec![hostcl::HostCl::device()];
+    let mut v = vec![hostcl::HostCl::device(), hostcl::raw_sim()];
     if hostcl::have_qemu_rv32() {
         v.push(hostcl::HostCl::rv32());
     }

@@ -250,6 +250,13 @@ fn run(l: &Launch, mem: &mut HashMap<u64, Vec<u8>>, rv32: bool) -> Result<()> {
     Ok(())
 }
 
+/// The host kernels behind the raw core (`runtime::raw`) on its simulated
+/// driver: two timelines with random delays, staging, the order between
+/// them, as a hardware backend has it.
+pub fn raw_sim() -> Device {
+    numerobis::runtime::sim_device(|l, mem| run(l, mem, false)).expect("simulated raw device")
+}
+
 impl HostCl {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state

@@ -7,18 +7,18 @@
     reason = "the UAPI is declared whole, the backend uses a part"
 )]
 
-use crate::runtime::os::{IOC_READ, IOC_WRITE, ioc};
+use crate::runtime::os;
 
 const K: u8 = b'K';
 
 const fn ior<T>(nr: u8) -> u64 {
-    ioc(IOC_READ, K, nr, size_of::<T>())
+    os::ior::<T>(K, nr)
 }
 const fn iow<T>(nr: u8) -> u64 {
-    ioc(IOC_WRITE, K, nr, size_of::<T>())
+    os::iow::<T>(K, nr)
 }
 const fn iowr<T>(nr: u8) -> u64 {
-    ioc(IOC_READ | IOC_WRITE, K, nr, size_of::<T>())
+    os::iowr::<T>(K, nr)
 }
 
 #[repr(C)]
@@ -269,13 +269,13 @@ pub mod signal {
 /// The amdgpu DRM UAPI (`drm/amdgpu_drm.h`) for submitting to the driver's
 /// own rings.
 pub mod drm {
-    use crate::runtime::os::{IOC_READ, IOC_WRITE, ioc};
+    use crate::runtime::os;
 
     /// `DRM_COMMAND_BASE`.
     const BASE: u8 = 0x40;
 
     const fn iowr<T>(nr: u8) -> u64 {
-        ioc(IOC_READ | IOC_WRITE, b'd', BASE + nr, size_of::<T>())
+        os::iowr::<T>(b'd', BASE + nr)
     }
 
     /// `union drm_amdgpu_ctx`: `drm_amdgpu_ctx_in`, and on the way out

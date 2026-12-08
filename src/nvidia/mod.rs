@@ -15,7 +15,8 @@
 //! | `program` | cubin parsing (entry points, constant banks, parameters) |
 //! | `gpu` | RM client/device, VA reservation, VRAM / sysmem allocations |
 //! | `queue` | GPFIFO channels, timeline semaphore, push buffers |
-//! | `backend` | the [`Backend`](crate::runtime::Backend) implementation |
+//! | `driver` | the raw core's driver: memory kinds, QMD launches, completion |
+//! | `backend` | `NvBackend`: the raw core over that driver, probing |
 
 #![allow(
     clippy::cast_possible_truncation,
@@ -32,6 +33,8 @@ pub mod tiers;
 // nothing and `Device::all` skips it.
 #[cfg(all(feature = "nvidia", target_os = "linux", target_pointer_width = "64"))]
 pub mod backend;
+#[cfg(all(feature = "nvidia", target_os = "linux", target_pointer_width = "64"))]
+mod driver;
 #[cfg(all(feature = "nvidia", target_os = "linux", target_pointer_width = "64"))]
 mod gpu;
 #[cfg(all(feature = "nvidia", target_os = "linux", target_pointer_width = "64"))]

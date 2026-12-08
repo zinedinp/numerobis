@@ -2,7 +2,10 @@
 //! parameter layout from the ELF sections and `.nv.info` attributes.
 //!
 //! The whole cubin is copied to device memory as one image; a kernel's
-//! code and its `.nv.constant2` bank are addressed by file offset into it.
+//! code is addressed by file offset into it. The `.nv.constant2` banks are
+//! copied behind the cubin ([`Program::device_image`]): a constant buffer
+//! needs a 256-byte aligned address, and ptxas places the sections only
+//! 4-byte aligned in the file.
 //! Cubins that need linking (`.nv.global.init`, `.nv.constant4`, `.rel.*`
 //! other than debug info) are rejected; the build uses `-fno-jump-tables` so
 //! the shared kernels never need it.
@@ -34,7 +37,9 @@ pub struct Kernel {
     pub params: (u32, u32),
     /// Parameter offsets by ordinal.
     pub param_offsets: Vec<u32>,
-    /// `.nv.constant2.<name>` offset/size in the image (ptxas literal pool).
+    /// `.nv.constant2.<name>` offset/size (ptxas literal pool, jump
+    /// tables): in the file after [`Program::parse`], in the device image
+    /// ([`CBUF_ALIGN`]-aligned) after [`Program::device_image`].
     pub cbuf2: Option<(u64, u32)>,
     /// Static shared memory.
     pub shared: u32,
@@ -49,6 +54,11 @@ pub struct Program {
     /// Largest per-thread stack/frame of any function (local memory).
     pub stack: u32,
 }
+
+/// Alignment of a constant buffer's device address. A misaligned bank 2
+/// makes the kernel read wrong literals and jump-table entries: the
+/// launch hangs instead of failing.
+pub const CBUF_ALIGN: usize = 256;
 
 fn bad(m: String) -> Error {
     Error::BadBinary(m)
@@ -171,6 +181,30 @@ impl Program {
     pub fn kernel(&self, name: &str) -> Option<&Kernel> {
         self.kernels.iter().find(|k| k.name == name)
     }
+
+    /// The bytes to upload: the cubin `file` this program was parsed from,
+    /// then every kernel's bank 2 copied to a [`CBUF_ALIGN`]-aligned offset.
+    /// Rewrites each `cbuf2` to its offset in the returned image; code
+    /// offsets stay those of the file.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadBinary`] if a bank lies outside `file`.
+    pub fn device_image(&mut self, file: &[u8]) -> Result<Vec<u8>> {
+        let mut image = file.to_vec();
+        for k in &mut self.kernels {
+            let Some((off, size)) = k.cbuf2 else { continue };
+            let bank = usize::try_from(off)
+                .ok()
+                .and_then(|o| file.get(o..o.checked_add(size as usize)?))
+                .ok_or_else(|| bad(format!("{}: bank 2 outside the cubin", k.name)))?;
+            let at = image.len().next_multiple_of(CBUF_ALIGN);
+            image.resize(at, 0);
+            image.extend_from_slice(bank);
+            k.cbuf2 = Some((at as u64, size));
+        }
+        Ok(image)
+    }
 }
 
 #[cfg(test)]
@@ -208,6 +242,37 @@ mod tests {
                 .map(|i| if i < 3 { i * 8 } else { 24 + (i - 3) * 4 })
                 .collect();
             assert_eq!(g.param_offsets, want, "{sm}");
+        }
+    }
+
+    #[test]
+    fn bank_2_is_aligned_in_the_device_image() {
+        for sm in ["sm_80", "sm_89"] {
+            let file = cubin(sm);
+            let parsed = Program::parse(&file).unwrap();
+            let mut p = parsed.clone();
+            let image = p.device_image(&file).unwrap();
+            // The literal pools ptxas emits are only 4-byte aligned in the file.
+            assert!(
+                parsed
+                    .kernels
+                    .iter()
+                    .filter_map(|k| k.cbuf2)
+                    .any(|(off, _)| off % CBUF_ALIGN as u64 != 0),
+                "{sm}: no misaligned bank left to test"
+            );
+            assert_eq!(&image[..file.len()], &file[..], "{sm}: code moved");
+            for (k, was) in p.kernels.iter().zip(&parsed.kernels) {
+                assert_eq!(k.text, was.text);
+                let (Some((at, n)), Some((off, m))) = (k.cbuf2, was.cbuf2) else {
+                    assert_eq!(k.cbuf2, was.cbuf2);
+                    continue;
+                };
+                assert_eq!(at % CBUF_ALIGN as u64, 0, "{sm} {}", k.name);
+                assert_eq!(n, m);
+                let (at, off, n) = (at as usize, off as usize, n as usize);
+                assert_eq!(image[at..at + n], file[off..off + n], "{sm} {}", k.name);
+            }
         }
     }
 
