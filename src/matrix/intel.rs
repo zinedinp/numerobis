@@ -117,7 +117,9 @@ impl Xmx {
             | IntelArch::Gen9
             | IntelArch::Gen11
             | IntelArch::XeLp
-            | IntelArch::XeLpg => None,
+            | IntelArch::XeLpg
+            // Xe3 has no checked matrix table yet.
+            | IntelArch::Xe3Lpg => None,
         }
     }
 }

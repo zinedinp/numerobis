@@ -58,24 +58,38 @@ impl Device {
         Device::from_backend(Arc::new(crate::mock::MockBackend::new(DeviceClass::Gpu)))
     }
 
-    /// Every device the compiled-in backends can open.
+    /// Every device the compiled-in backends can open, each once.
     ///
-    /// Every raw backend of the enabled features (`nvidia`, `amd`, `tt`),
-    /// then the `cuda` comfort backend. Devices that fail to open are
-    /// skipped.
+    /// Every raw backend of the enabled features (`nvidia`, `amd`,
+    /// `intel`, `tt`),
+    /// then the `cuda` comfort backend for the GPUs no raw backend opened.
+    /// A device two backends reach at the same
+    /// [`pci_address`](Self::pci_address) is kept from the first. Devices
+    /// that fail to open are skipped.
     #[must_use]
     pub fn all() -> Vec<Device> {
         #[allow(unused_mut)]
-        let mut v = Vec::new();
+        let mut v: Vec<Device> = Vec::new();
         #[cfg(all(feature = "nvidia", target_os = "linux", target_pointer_width = "64"))]
         v.extend(crate::nvidia::backend::open_all());
         #[cfg(all(feature = "amd", target_os = "linux", target_pointer_width = "64"))]
         v.extend(crate::amd::backend::open_all());
+        #[cfg(all(feature = "intel", target_os = "linux", target_pointer_width = "64"))]
+        v.extend(crate::intel::backend::open_all());
         #[cfg(all(feature = "tt", target_os = "linux", target_pointer_width = "64"))]
         v.extend(crate::tt::backend::open_all());
         #[cfg(all(feature = "cuda", target_pointer_width = "64"))]
-        v.extend(crate::cuda::backend::open_all());
-        v
+        {
+            let raw: Vec<_> = v.iter().filter_map(Device::pci_address).collect();
+            v.extend(crate::cuda::backend::open_except(&raw));
+        }
+        first_per_address(v)
+    }
+
+    /// Where the device sits on PCI, if its backend knows it.
+    #[must_use]
+    pub fn pci_address(&self) -> Option<crate::pci::PciAddress> {
+        self.inner.backend.pci_address()
     }
 
     /// The device `placement` picks among [`Device::all`].
@@ -137,4 +151,20 @@ impl Placement {
             }
         }
     }
+}
+
+/// `devices` without the later ones at an address an earlier one has.
+pub(crate) fn first_per_address(devices: Vec<Device>) -> Vec<Device> {
+    let mut seen = Vec::new();
+    devices
+        .into_iter()
+        .filter(|d| match d.pci_address() {
+            Some(a) if seen.contains(&a) => false,
+            Some(a) => {
+                seen.push(a);
+                true
+            }
+            None => true,
+        })
+        .collect()
 }

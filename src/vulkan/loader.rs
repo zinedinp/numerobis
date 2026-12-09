@@ -61,6 +61,12 @@ type GetInstanceProcAddr = unsafe extern "system" fn(*mut c_void, *const c_char)
 type EnumerateInstanceVersion = unsafe extern "system" fn(*mut u32) -> i32;
 type EnumerateInstanceExtensionProperties =
     unsafe extern "system" fn(*const c_char, *mut u32, *mut ExtensionProperties) -> i32;
+type EnumerateDeviceExtensionProperties = unsafe extern "system" fn(
+    *mut c_void,
+    *const c_char,
+    *mut u32,
+    *mut ExtensionProperties,
+) -> i32;
 type CreateInstance =
     unsafe extern "system" fn(*const InstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32;
 type DestroyInstance = unsafe extern "system" fn(*mut c_void, *const c_void);
@@ -197,25 +203,52 @@ unsafe fn read(gipa: GetInstanceProcAddr) -> Loader {
 ///
 /// `f` is `vkEnumerateInstanceExtensionProperties`.
 unsafe fn extensions(f: EnumerateInstanceExtensionProperties) -> Vec<ExtensionProperties> {
-    // SAFETY: the two-call idiom with a buffer of the reported length.
-    unsafe {
-        let mut count = 0;
-        if f(std::ptr::null(), &raw mut count, std::ptr::null_mut()) != SUCCESS {
-            return Vec::new();
-        }
-        let mut out: Vec<ExtensionProperties> = (0..count)
-            .map(|_| ExtensionProperties {
-                name: [0; 256],
-                spec_version: 0,
-            })
-            .collect();
-        let r = f(std::ptr::null(), &raw mut count, out.as_mut_ptr());
-        if r != SUCCESS && r != INCOMPLETE {
-            return Vec::new();
-        }
-        out.truncate(count as usize);
-        out
+    // SAFETY: the caller's promise; `two_call` passes a buffer of `count`.
+    two_call(|count, out| unsafe { f(std::ptr::null(), count, out) })
+}
+
+/// Does `device` offer the device extension `name`?
+///
+/// # Safety
+///
+/// `f` is `vkEnumerateDeviceExtensionProperties`, `device` a live physical
+/// device of its instance.
+unsafe fn device_offers(
+    f: EnumerateDeviceExtensionProperties,
+    device: *mut c_void,
+    name: &CStr,
+) -> bool {
+    // SAFETY: the caller's promise; `two_call` passes a buffer of `count`.
+    two_call(|count, out| unsafe { f(device, std::ptr::null(), count, out) })
+        .iter()
+        .any(|e| {
+            // SAFETY: drivers NUL-terminate the 256-byte name.
+            name == unsafe { CStr::from_ptr(e.name.as_ptr()) }
+        })
+}
+
+/// The two-call idiom: `f(count, null)`, then `f(count, buffer)` with a
+/// buffer of the reported length. `f` is an extension enumeration with
+/// live arguments bound; it writes at most `count` entries.
+fn two_call(
+    mut f: impl FnMut(*mut u32, *mut ExtensionProperties) -> i32,
+) -> Vec<ExtensionProperties> {
+    let mut count = 0;
+    if f(&raw mut count, std::ptr::null_mut()) != SUCCESS {
+        return Vec::new();
     }
+    let mut out: Vec<ExtensionProperties> = (0..count)
+        .map(|_| ExtensionProperties {
+            name: [0; 256],
+            spec_version: 0,
+        })
+        .collect();
+    let r = f(&raw mut count, out.as_mut_ptr());
+    if r != SUCCESS && r != INCOMPLETE {
+        return Vec::new();
+    }
+    out.truncate(count as usize);
+    out
 }
 
 /// # Safety
@@ -251,6 +284,8 @@ unsafe fn list(
             .then(|| gipa(instance, c"vkGetPhysicalDeviceProperties2".as_ptr()))
             .flatten()
             .map(|f| std::mem::transmute::<Void, GetPhysicalDeviceProperties>(f));
+        let device_extensions = gipa(instance, c"vkEnumerateDeviceExtensionProperties".as_ptr())
+            .map(|f| std::mem::transmute::<Void, EnumerateDeviceExtensionProperties>(f));
         physical
             .into_iter()
             .filter_map(|device| {
@@ -268,7 +303,9 @@ unsafe fn list(
                 let head = query.link(PropertyChain {
                     core11: true,
                     driver: device_api >= ApiVersion::V1_2,
-                    pci: false,
+                    pci: device_extensions.is_some_and(|f| {
+                        device_offers(f, device, crate::vulkan::device::PCI_BUS_INFO)
+                    }),
                 });
                 props2(device, head);
                 query.device().or(Some(basic))

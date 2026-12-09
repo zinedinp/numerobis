@@ -15,12 +15,20 @@ pub mod machine {
     pub const INTEL_GT: u16 = 205;
 }
 
+/// Section header type: program-defined data (code, constants).
+pub const SHT_PROGBITS: u32 = 1;
 /// Section header type: symbol table.
 pub const SHT_SYMTAB: u32 = 2;
+/// Section header type: string table.
+pub const SHT_STRTAB: u32 = 3;
+/// Section header type: relocations with addends.
+pub const SHT_RELA: u32 = 4;
 /// Section header type: note.
 pub const SHT_NOTE: u32 = 7;
 /// Section header type: no file data (`.bss`).
 pub const SHT_NOBITS: u32 = 8;
+/// Section header type: relocations without addends.
+pub const SHT_REL: u32 = 9;
 /// Section header type: dynamic symbol table.
 pub const SHT_DYNSYM: u32 = 11;
 
@@ -56,6 +64,9 @@ pub struct Elf<'a> {
     /// ELF32 (RISC-V kernels) rather than ELF64.
     pub is32: bool,
     pub machine: u16,
+    /// `e_ident[EI_ABIVERSION]` (byte 8): the ABI version of the target's
+    /// `EI_OSABI` (Intel GT zebins: 1 or 2).
+    pub abi_version: u8,
     /// Entry point.
     pub entry: u64,
     /// `e_flags` (gfx target on AMDGPU, SM version on CUDA).
@@ -184,6 +195,7 @@ impl<'a> Elf<'a> {
         let mut elf = Elf {
             is32,
             machine: u16_at(b, 18)?,
+            abi_version: *b.get(8).ok_or_else(|| bad("truncated"))?,
             entry: class.word(0, 24, 24)?,
             flags: class.u32(0, 36, 48)?,
             sections: Vec::new(),

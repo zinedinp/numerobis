@@ -38,6 +38,9 @@ macro_rules! delegate_backend {
             fn features(&self) -> &$crate::engine::FeatureSet {
                 self.0.features()
             }
+            fn pci_address(&self) -> Option<$crate::pci::PciAddress> {
+                self.0.pci_address()
+            }
             fn alloc(&self, bytes: usize) -> $crate::Result<$crate::runtime::BufId> {
                 self.0.alloc(bytes)
             }

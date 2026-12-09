@@ -104,6 +104,9 @@ pub(crate) struct Info {
     /// The timeline kernels run on.
     pub(crate) compute: u8,
     pub(crate) copies: Copies,
+    /// Where the device sits on PCI, if the driver knows it: [`Device::all`](crate::Device::all)
+    /// keeps one device per address.
+    pub(crate) pci: Option<crate::pci::PciAddress>,
 }
 
 /// One vendor's raw path. Everything is called through

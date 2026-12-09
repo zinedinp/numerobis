@@ -46,6 +46,8 @@ pub(crate) struct Config {
     /// Copies write wrong bytes (for the self-test).
     pub(crate) broken_copies: bool,
     pub(crate) exec: Exec,
+    /// The PCI address the device reports.
+    pub(crate) pci: Option<crate::pci::PciAddress>,
 }
 
 impl Config {
@@ -55,6 +57,7 @@ impl Config {
             jitter: true,
             broken_copies: false,
             exec,
+            pci: None,
         }
     }
 }
@@ -342,6 +345,7 @@ impl Sim {
             timelines: TIMELINES_U8,
             compute: COMPUTE,
             copies: config.copies,
+            pci: config.pci,
         };
         (
             Sim {

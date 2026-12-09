@@ -70,7 +70,7 @@ pub struct CudaDevice {
     pub tcc: bool,
     pub pci: Option<PciAddress>,
     /// The WDDM adapter's LUID (`HighPart << 32 | LowPart`, as DXGI and
-    /// [`wddm::Adapter::luid`](crate::wddm::Adapter)); Windows under WDDM
+    /// `wddm::Adapter::luid`); Windows under WDDM
     /// only.
     pub luid: Option<u64>,
     /// `cuDeviceGetUuid`: the GPU's UUID (`nvidia-smi -L` shows it).

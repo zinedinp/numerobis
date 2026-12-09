@@ -84,6 +84,7 @@ impl CudaDriver {
             timelines: 1,
             compute: TIMELINE,
             copies: Copies::Engine(TIMELINE),
+            pci: device.pci,
         };
         let driver = CudaDriver {
             info,

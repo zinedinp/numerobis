@@ -323,3 +323,34 @@ fn a_split_transfer_is_timed_as_a_whole() {
     assert_eq!(back, [3; 5000]);
     clean(&b);
 }
+
+#[test]
+fn a_device_two_backends_reach_is_listed_once() {
+    let at = |pci: Option<&str>| {
+        let config = Config {
+            pci: pci.map(|a| a.parse().unwrap()),
+            ..Config::new(exec())
+        };
+        crate::Device::from_backend(Arc::new(open(config)))
+    };
+    let devices = vec![
+        at(Some("0000:01:00.0")),
+        at(None),
+        at(Some("0000:01:00.0")),
+        at(Some("0000:02:00.0")),
+        at(None),
+    ];
+    let kept: Vec<_> = crate::runtime::device::first_per_address(devices)
+        .iter()
+        .map(|d| d.pci_address().map(|a| a.to_string()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            Some("0000:01:00.0".to_string()),
+            None,
+            Some("0000:02:00.0".to_string()),
+            None
+        ]
+    );
+}

@@ -229,6 +229,13 @@ impl From<u32> for Arg {
 pub trait Backend: Send + Sync + 'static {
     fn features(&self) -> &FeatureSet;
 
+    /// Where the device sits on PCI, if the backend knows it; `None` by
+    /// default. [`Device::all`](crate::Device::all) keeps the first device
+    /// per address, so a GPU two backends reach is listed once.
+    fn pci_address(&self) -> Option<crate::pci::PciAddress> {
+        None
+    }
+
     /// Allocates `bytes` of device memory (contents unspecified).
     ///
     /// # Errors

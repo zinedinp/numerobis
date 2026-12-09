@@ -154,6 +154,8 @@ pub struct Gpu {
     pub device: NvHandle,
     pub vaspace: NvHandle,
     pub uuid: [u8; 16],
+    /// From the driver's card list.
+    pub pci: Option<crate::pci::PciAddress>,
     pub name: String,
     pub arch: NV2080_CTRL_MC_GET_ARCH_INFO_PARAMS,
     pub gr: GrInfo,
@@ -221,6 +223,14 @@ fn map_object(
 
 /// GPUs known to the driver: `(minor, gpu_id, pci device id)`.
 pub fn cards(ctl: &Fd) -> Result<Vec<(u32, u32, u16)>> {
+    Ok(card_info(ctl)?
+        .iter()
+        .map(|c| (c.minor_number, c.gpu_id, c.pci_info.device_id))
+        .collect())
+}
+
+/// The driver's valid card entries.
+fn card_info(ctl: &Fd) -> Result<Vec<nv_ioctl_card_info_t>> {
     let mut info = [nv_ioctl_card_info_t::default(); 32];
     // SAFETY: NV_ESC_CARD_INFO takes an array of nv_ioctl_card_info_t; the
     // request size encodes the array length.
@@ -233,11 +243,7 @@ pub fn cards(ctl: &Fd) -> Result<Vec<(u32, u32, u16)>> {
             &raw mut info,
         )?;
     };
-    Ok(info
-        .iter()
-        .filter(|c| c.valid != 0)
-        .map(|c| (c.minor_number, c.gpu_id, c.pci_info.device_id))
-        .collect())
+    Ok(info.into_iter().filter(|c| c.valid != 0).collect())
 }
 
 impl Gpu {
@@ -247,6 +253,15 @@ impl Gpu {
         reason = "one RM bring-up sequence, read in the order the driver wants it"
     )]
     pub fn open(ctl: Fd, minor: u32, gpu_id: u32) -> Result<Gpu> {
+        let pci = card_info(&ctl)?
+            .iter()
+            .find(|c| c.gpu_id == gpu_id)
+            .map(|c| crate::pci::PciAddress {
+                domain: c.pci_info.domain,
+                bus: c.pci_info.bus,
+                device: c.pci_info.slot,
+                function: c.pci_info.function,
+            });
         let root = rm_alloc::<()>(&ctl, 0, 0, NV01_ROOT_CLIENT, None)?;
 
         let uvm_fd = Fd::open("/dev/nvidia-uvm")?;
@@ -439,6 +454,7 @@ impl Gpu {
             device,
             vaspace,
             uuid,
+            pci,
             name,
             arch,
             gr,

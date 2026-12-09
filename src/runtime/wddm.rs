@@ -17,3 +17,8 @@ pub use super::os::windows::adapter::{
     Adapter, AdapterKind, Budget, Hags, MemoryModel, Node, NodeEngine, NodeFlags, PciIds, Physical,
     Segments, UmdApi, UserModeDriver, adapter, adapters,
 };
+
+/// Windows only; run on an Intel Arc B580 and an RTX 2070 SUPER (x64 and
+/// x86): adapters, devices, paging queues, monitored fences, GPU VA and
+/// allocations over existing host pages.
+pub const SUPPORT: crate::platform::Support = crate::platform::Support::WINDOWS_ONLY_TESTED;

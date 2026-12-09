@@ -7,10 +7,14 @@
 use std::sync::Arc;
 
 use super::driver::TtDriver;
+use crate::platform::Support;
 use crate::runtime::Device;
 use crate::runtime::backend::Backend;
 use crate::runtime::error::Result;
 use crate::runtime::raw::{RawBackend, delegate_backend, registry};
+
+/// Linux only; the kernel code ran under qemu, never on a card.
+pub const SUPPORT: Support = Support::LINUX;
 
 /// One Tenstorrent card on the raw path.
 pub struct TtBackend(RawBackend<TtDriver>);

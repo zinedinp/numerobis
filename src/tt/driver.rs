@@ -160,6 +160,7 @@ impl TtDriver {
             timelines: 1,
             compute: 0,
             copies: Copies::HostIo,
+            pci: card.pci.parse().ok(),
         };
         let driver = TtDriver {
             info,

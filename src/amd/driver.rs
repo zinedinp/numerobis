@@ -125,6 +125,28 @@ pub(crate) struct AmdDriver {
     gpu: Gpu,
 }
 
+/// The copy engine `wanted`, or SDMA with the CPU as fallback (and why).
+fn copy_engine(
+    gpu: &Gpu,
+    wanted: Option<CopyEngine>,
+) -> Result<(CopyEngine, Option<Sdma>, String)> {
+    let route = |e| match e {
+        CopyEngine::Sdma => Some(Route::Kfd),
+        CopyEngine::DriverSdma => Some(Route::Drm),
+        CopyEngine::Cpu => None,
+    };
+    Ok(match wanted {
+        Some(wanted) => match route(wanted) {
+            None => (wanted, None, String::new()),
+            Some(r) => (wanted, Some(open_sdma(gpu, r)?), String::new()),
+        },
+        None => match open_sdma(gpu, Route::Kfd) {
+            Ok(s) => (CopyEngine::Sdma, Some(s), String::new()),
+            Err(err) => (CopyEngine::Cpu, None, format!(", SDMA: {err}")),
+        },
+    })
+}
+
 pub(super) fn name(node: &Node) -> String {
     let gpu = crate::pci::Gpu::from_pci(node.vendor_id, node.device_id);
     match gpu.architecture.name() {
@@ -184,25 +206,13 @@ impl AmdDriver {
             });
         }
 
-        let route = |e| match e {
-            CopyEngine::Sdma => Some(Route::Kfd),
-            CopyEngine::DriverSdma => Some(Route::Drm),
-            CopyEngine::Cpu => None,
-        };
-        let (copies, sdma, fallback) = match engine {
-            Some(wanted) => match route(wanted).map(|r| open_sdma(&gpu, r)) {
-                None => (wanted, None, String::new()),
-                Some(Ok(s)) => (wanted, Some(s), String::new()),
-                Some(Err(err)) => {
-                    q.close(&gpu);
-                    gpu.free(code);
-                    return Err(err);
-                }
-            },
-            None => match open_sdma(&gpu, Route::Kfd) {
-                Ok(s) => (CopyEngine::Sdma, Some(s), String::new()),
-                Err(err) => (CopyEngine::Cpu, None, format!(", SDMA: {err}")),
-            },
+        let (copies, sdma, fallback) = match copy_engine(&gpu, engine) {
+            Ok(c) => c,
+            Err(err) => {
+                q.close(&gpu);
+                gpu.free(code);
+                return Err(err);
+            }
         };
 
         let (major, minor) = gpu.version;
@@ -235,6 +245,7 @@ impl AmdDriver {
             } else {
                 Copies::Cpu
             },
+            pci: gpu.node.pci(),
         };
         let driver = AmdDriver {
             info,

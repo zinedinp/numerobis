@@ -3,8 +3,10 @@
 Raw accelerator computing on GPU matrix engines, NPUs and accelerator cards,
 with the number formats of [miraculix](https://crates.io/crates/miraculix).
 
-numerobis talks to the **kernel driver UAPI directly** (ioctl and mmap): no CUDA,
-ROCm, Level Zero or tt-metal user space is needed at run time. The kernels are
+The raw backends talk to the **kernel driver UAPI directly** (ioctl and mmap): no
+CUDA, ROCm, Level Zero or tt-metal user space is needed at run time. The comfort
+backends (`cuda`) load a vendor's library at run time instead, for the hardware
+and operating systems the raw paths don't reach. The kernels are
 written once in OpenCL C (`kernels/src`), compiled ahead of time for every target
 and checked in under `kernels/bin`. Every result is checked **bit for bit**
 against a Rust reference built on the miraculix codecs.
@@ -17,13 +19,13 @@ and out are `Stream::upload` / `upload_packed` and `Stream::download`.
 | Backend | Feature | Access | Hardware | Tiers with kernels | State |
 |---|---|---|---|---|---|
 | mock (reference) | `mock` | host | none | Emulated | done, tests only |
-| NVIDIA | `nvidia` | raw: RM + UVM ioctls, GPFIFO, QMD | Ampere (sm_80/86), Ada (sm_89) | Emulated | **working**, bit-exact on RTX 3080 |
+| NVIDIA | `nvidia` | raw: RM + UVM ioctls, GPFIFO, QMD | Ampere (sm_80/86), Ada (sm_89) | Emulated | **working**, bit-exact on RTX 3080 (Linux) |
 | Tenstorrent | `tt` | raw: tt-kmd, TLB windows, NoC | Blackhole | Emulated (one Tensix core, soft-float) | implemented; kernel code verified under qemu, on-card validation pending |
-| Intel GPU | `intel` | raw: `xe` | Xe-LP ... Xe2 | - | planned |
+| Intel GPU | `intel` | raw: `xe` (VM_BIND, exec queues, timeline syncobjs); batches encoded by hand from Intel's public PRMs | Xe-LP (Tiger Lake 12.0); DG1/DG2 encoded but refused (no public MOCS/PAT table); Xe-LPG, Xe2, Xe3 refused (no public PRM, see `docs/intel-prm-sources.md`) | Emulated, once built with `ocloc` | implemented, never run on Intel hardware; opens only with `NUMEROBIS_INTEL_PAYLOAD` set until the payload order is confirmed |
 | AMD GPU | `amd` | raw: KFD, AQL queue, SDMA queue, doorbells, signals | gfx9 (Vega) ... gfx12 (RDNA 4), CDNA 1 to 4: specific or per-family generic code objects | Emulated | **working**, bit-exact on Radeon 680M (gfx1035); other targets load-checked only |
 | NPUs | `accel`, `xdna` | raw: `accel` subsystem | Intel NPU, AMD XDNA, RK3588, Ethos-U | - | planned |
 | Raspberry Pi | `v3d` | raw: `v3d` | Pi 4/5 | - | planned |
-| CUDA | `cuda` | comfort: the CUDA driver library, loaded at run time | NVIDIA from CC 7.5 (Turing): `sm_75`...`sm_120` cubins, else PTX | Emulated | **working** on Windows, bit-exact on RTX 2070 SUPER (sm_75); 64-bit |
+| CUDA | `cuda` | comfort: the CUDA driver library, loaded at run time | NVIDIA from CC 7.5 (Turing): `sm_75`...`sm_120` cubins, else PTX | Emulated | **working** on Windows and Linux, bit-exact on RTX 2070 SUPER (sm_75) and RTX 3080 (sm_86); 64-bit |
 | Vulkan, HIP | `vulkan`, `hip` | comfort (vendor or portable user space) | any | - | planned (the Vulkan feature waterfall for graphics hosts is done, see below) |
 
 "Emulated" is the portable tier: formats are decoded with integer bit logic and
@@ -43,12 +45,13 @@ numerobis = { version = "0.4.0-beta", features = ["nvidia", "amd", "tt"] }
 | `nvidia` | raw NVIDIA backend (64-bit Linux, open kernel modules) |
 | `amd` | raw AMD backend (64-bit Linux, `amdgpu` with KFD, Linux 6.6 or later) |
 | `tt` | raw Tenstorrent backend (64-bit Linux, tt-kmd 2.x) |
+| `intel` | raw Intel backend (64-bit Linux, the `xe` driver); its kernels need `ocloc` to build (`kernels/bin/intel`) |
 | `mock` | host reference backend (`Device::mock()`), for tests |
 | `vulkan` | `numerobis::vulkan`: the Vulkan capability waterfall (and later the comfort compute backend) |
 | `directx` | `numerobis::directx`: Direct3D 8 to 12 capabilities, legacy and modern apart |
 | `gl` | `numerobis::gl`: OpenGL and OpenGL ES version and renderer strings, the capability waterfall; no dependencies |
 | `cuda` | `numerobis::cuda`: CUDA driver detection, and on 64-bit builds the `cuda` comfort backend (Windows and Linux, needs NVIDIA's driver at run time, not at build time) |
-| `intel`, `xdna`, `v3d`, `accel`, `hip` | reserved, no code yet |
+| `xdna`, `v3d`, `accel`, `hip` | reserved, no code yet |
 
 `vulkan` and `directx` build without each other; a host takes the one it
 needs. With both, `directx::vulkan` converts between them. Both describe
@@ -61,7 +64,7 @@ Without any feature, `Device::all()` is empty and the crate still builds
 
 The raw backends cast 64-bit device sizes and addresses to `usize`, so they
 are built only for 64-bit targets: on a 32-bit one (i686, ARMv7) `nvidia`,
-`amd` and `tt` compile to nothing and `Device::all()` leaves them out. The
+`amd`, `tt` and `intel` compile to nothing and `Device::all()` leaves them out. The
 rest of the crate builds there too.
 
 ## Feature detection
@@ -108,6 +111,10 @@ let fastest = Device::open(Placement::Fastest)?;   // highest tier, GPUs and car
 let frugal  = Device::open(Placement::LowPower)?;  // NPUs first
 let second  = Device::open(Placement::Device(1))?; // by index in Device::all()
 ```
+
+`Device::all()` lists the raw backends first, then `cuda` for the GPUs no
+raw backend opened; a device two backends reach (the same
+`Device::pci_address`) is listed once.
 
 ### Choosing a tier
 
@@ -559,6 +566,9 @@ capability that is untested on its OS with `(untested on Linux)`.
 | Part | Linux | Windows |
 |---|---|---|
 | raw NVIDIA backend | tested (RTX 3080) | unavailable |
+| `cuda` comfort backend | tested (RTX 3080, CUDA 13.5) | tested (RTX 2070 SUPER, CUDA 13.5; detection also from a 32-bit process) |
+| raw Intel backend (`xe`) | untested: compiled, unit-tested against a fake transport, uAPI layouts checked against `xe_drm.h` | unavailable |
+| `wddm` (D3DKMT: adapters, devices, paging queues, monitored fences, GPU VA, allocations over host pages) | unavailable | tested (Arc B580, RTX 2070 SUPER; x64 and x86) |
 | raw AMD backend (KFD) | tested (Radeon 680M, gfx1035, SDMA 5.2, Linux 7.3): every Emulated kernel bit-exact with each copy engine, timing, dma-buf export/import | unavailable |
 | raw Tenstorrent backend | kernel code under qemu, on-card pending | unavailable |
 | `dmabuf`, `sync` | tested on amdgpu (Radeon 680M): timeline syncobjs, PRIME export/import of a real buffer; `/dev/udmabuf` needs the `kvm` group, else the memfd fallback | unavailable |
@@ -646,14 +656,18 @@ native matrix tiers will get per-tier tolerances.
 - Linux. Access to the device nodes without root:
   - NVIDIA: `/dev/nvidiactl`, `/dev/nvidia0..`, `/dev/nvidia-uvm` (open kernel
     modules). The RM ABI changes between driver releases, so only versions whose
-    headers the struct layouts were checked against are opened (`620.70.06`).
+    headers the struct layouts were checked against are opened (`620.70.06`;
+    620.85.02 passes the whole suite on the RTX 3080 but its headers aren't
+    checked yet).
     `NUMEROBIS_NV_ANY_DRIVER=1` tries others at your own risk.
   - Tenstorrent: `/dev/tenstorrent/N` (tt-kmd 2.x, card firmware running).
   - AMD: `/dev/kfd` and the GPU's render node `/dev/dri/renderD*` (group
     `render`), `amdgpu` with KFD 1.14 or later (Linux 6.6). No ROCm user space.
+  - Intel: the GPU's render node bound to `xe` (not `i915`). No Level Zero or
+    compute-runtime at run time; `ocloc` only to build `kernels/bin/intel`.
 - Building the kernels (only when changing them, binaries are checked in):
   clang with amdgcn/nvptx/spirv64/riscv32 targets and lld (for amdgcn the
-  `rust-lld` of the Rust toolchain stands in), `ptxas`, `glslc`
+  `rust-lld` of the Rust toolchain stands in), `ptxas`, `ocloc` (Intel), `glslc`
   (Vulkan SDK) for `kernels/vulkan`, optionally `spirv-val`. `scripts/build-kernels.sh` builds,
   `scripts/build-kernels.sh --check` verifies `kernels/bin` is up to date.
 - Regenerating the Vulkan tables (only when adding structs or versions):
@@ -710,7 +724,7 @@ native matrix tiers will get per-tier tolerances.
 
 ```sh
 cargo test                                # mock + kernels compiled for the host
-cargo test --features nvidia,amd,tt       # adds every device that opens
+cargo test --features nvidia,amd,tt,intel,cuda   # adds every device that opens
 cargo test --features tt --test tt_memory -- --nocapture   # card GDDR6 and L1 check
 ```
 
@@ -743,7 +757,7 @@ cargo run --example hdr_probe --features vulkan -- scrgb       # HDR10 (default)
 
 Lints: `Cargo.toml` turns on `clippy::pedantic`; exceptions carry a
 `reason`. The Linux-only code is checked from any host with
-`cargo clippy --target x86_64-unknown-linux-gnu --features nvidia,amd,tt --all-targets`.
+`cargo clippy --target x86_64-unknown-linux-gnu --features nvidia,amd,tt,intel --all-targets`.
 
 ## Planned
 
@@ -756,7 +770,11 @@ Lints: `Cargo.toml` turns on `clippy::pedantic`; exceptions carry a
   runs on more than the 680M: the code objects for Vega, RDNA 1/3/4 and CDNA
   load, and SDMA 4, 6 and 7 get the same packets (SDMA 7 with copies a little
   under 4 MiB), but only gfx1035 with SDMA 5.2 has run.
-- **Intel** (`xe`: COMPUTE_WALKER, XMX/DPAS), **NPUs** (Intel NPU, AMD XDNA, RK3588, Ethos-U) with dma-buf
+- **Intel:** a run on Xe-LP hardware (`docs/raw-hw-checklist.md`), the copy
+  engine as a second timeline, XMX/DPAS; DG2, Xe2 and Xe3 once Intel publishes
+  the facts the encoder needs (`docs/intel-prm-sources.md`); Intel over WDDM
+  on Windows.
+- **NPUs** (Intel NPU, AMD XDNA, RK3588, Ethos-U) with dma-buf
   sharing between iGPU and NPU, **Raspberry Pi** (`v3d` QPU code generation).
 - **Comfort `vulkan`** backend as the universal fallback: the cooperative
   matrix GEMM runs (`matrix_probe`); next is a `Backend` around it, with

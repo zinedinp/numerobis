@@ -3,8 +3,9 @@
 The raw backends now share one core (`src/runtime/raw`): `RawBackend<D>`
 implements `Backend` once, each vendor brings a `Driver`. The core runs
 locally against a simulated driver (`runtime::raw::sim`, and the whole
-Emulated suite through `tests/common/hostcl.rs::raw_sim`) and on the
-RTX 3080. Everything below needs hardware this machine doesn't have.
+Emulated suite through `tests/common/hostcl.rs::raw_sim`), on the
+RTX 3080 (raw NVIDIA and `cuda`) and on the RTX 2070 SUPER (`cuda`,
+Windows). Everything below needs hardware the Linux machine doesn't have.
 
 Run every item with `NUMEROBIS_TRACE=1` once: each submission is printed
 with its timeline, value and the points it waits for.
@@ -44,20 +45,31 @@ Default: core path; `NUMEROBIS_TT_LEGACY=1` opens `src/tt/legacy.rs`.
 - [ ] Self-test at open: the 64-byte round trip goes through `host_io`.
 - [ ] The same with `NUMEROBIS_TT_LEGACY=1`.
 
-## NVIDIA under Windows (2x RTX 4090) and Intel B580
+## Windows (D3DKMT, `numerobis::wddm`)
 
 Not raw: NVIDIA's and AMD's private kernel-driver data are not public.
-What runs there is the vendor-neutral D3DKMT part (phase 5): adapters,
-LUIDs, memory budgets, monitored fences.
+What runs there is the vendor-neutral D3DKMT part. Done on the Arc B580
+(adapters, LUIDs) and the RTX 2070 SUPER (devices, paging queues,
+monitored fences, GPU VA, allocations over host pages, x64 and x86).
 
-- [ ] `examples/probe.rs`: every adapter with LUID, PCI ids, bus address,
-      segment budgets; the LUIDs match DXGI and Vulkan.
-- [ ] Monitored-fence round trip and a paging queue on every adapter.
-- [ ] `tests/abi_windows.rs` against the SDK headers.
-- [ ] B580: GMM investigation, then the Intel suite (phase 8).
+- [ ] The same on the 2x RTX 4090: `examples/probe.rs`, the `os::windows`
+      tests (monitored-fence round trip, paging queue, `existing_heap`
+      map/resident/lock) on each adapter.
+- [ ] Monitored fence and allocations on the B580 (only its adapter probe
+      ran there).
 
 ## Intel under Linux (xe)
 
+Xe-LP (12.0) only; needs `ocloc` for `kernels/bin/intel/tgllp-emulated.bin`
+(`scripts/build-kernels.sh`) and `NUMEROBIS_INTEL_PAYLOAD`.
+
 - [ ] Self-test stages one by one: empty batch, `MI_STORE_DATA_IMM`,
       `nb_convert` over 16 elements.
-- [ ] Emulated suite, `export_dmabuf`, `sync_file`.
+- [ ] Which payload order ocloc's Xe-LP kernels expect:
+      `NUMEROBIS_INTEL_PAYLOAD=per-thread-first` vs `cross-thread-first`
+      with `nb_convert`; then fix it in `intel::driver::Options`.
+- [ ] xe accepts PAT 0 (write-back) for system memory and PAT 3 (uncached)
+      for device memory on Tiger Lake; timestamps from `PIPE_CONTROL` give
+      sane `elapsed` at the GT's reference clock.
+- [ ] The `tgllp` zebin on Rocket/Alder/Raptor Lake (assumed, not checked).
+- [ ] Emulated suite, `export_dmabuf` (needs `exportable`), `sync_file`.

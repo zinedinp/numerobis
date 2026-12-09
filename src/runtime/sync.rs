@@ -173,6 +173,16 @@ impl Timeline {
         })
     }
 
+    /// The syncobj handle on the timeline's DRM fd, for a driver's submit
+    /// ioctl that waits on or signals points itself (`drm_xe_sync`).
+    #[cfg_attr(
+        not(all(feature = "intel", target_os = "linux")),
+        allow(dead_code, reason = "only the xe transport passes handles so far")
+    )]
+    pub(crate) fn handle(&self) -> u32 {
+        self.inner.handle
+    }
+
     /// Imports a syncobj fd (from `vkGetSemaphoreFdKHR` with `OPAQUE_FD` on a
     /// syncobj-based driver, or [`export_fd`](Self::export_fd) of another process).
     ///

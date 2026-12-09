@@ -49,6 +49,7 @@ const WORDS: &[(&str, Vendor)] = &[
     ("amdgpu", Vendor::Amd),
     ("intel", Vendor::Intel),
     ("i915", Vendor::Intel),
+    ("xe", Vendor::Intel),
     ("arm", Vendor::Arm),
     ("mali", Vendor::Arm),
     ("immortalis", Vendor::Arm),
@@ -199,6 +200,9 @@ mod tests {
         assert_eq!(v("Mali-G52 MC2"), Some(Vendor::Arm));
         assert_eq!(v("Adreno (TM) 506"), Some(Vendor::Qualcomm));
         assert_eq!(v("nouveau"), Some(Vendor::Nvidia));
+        // The DRM driver names.
+        assert_eq!(v("xe"), Some(Vendor::Intel));
+        assert_eq!(v("i915"), Some(Vendor::Intel));
         assert_eq!(v("llvmpipe (LLVM 15.0.7, 256 bits)"), None);
         assert_eq!(v("Some GPU"), None);
         // Whole words only.

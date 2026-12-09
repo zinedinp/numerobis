@@ -19,6 +19,12 @@ fn main() {
             println!("amd: {e}");
         }
     }
+    #[cfg(all(feature = "intel", target_os = "linux", target_pointer_width = "64"))]
+    for r in numerobis::intel::backend::probe() {
+        if let Err(e) = r {
+            println!("intel: {e}");
+        }
+    }
     #[cfg(all(feature = "tt", target_os = "linux", target_pointer_width = "64"))]
     for r in numerobis::tt::backend::probe() {
         if let Err(e) = r {
@@ -26,11 +32,11 @@ fn main() {
         }
     }
     #[cfg(all(
-        any(feature = "nvidia", feature = "amd", feature = "tt"),
+        any(feature = "nvidia", feature = "amd", feature = "intel", feature = "tt"),
         target_os = "linux",
         not(target_pointer_width = "64")
     ))]
-    println!("nvidia, amd, tt: the raw backends need a 64-bit target, not built");
+    println!("nvidia, amd, intel, tt: the raw backends need a 64-bit target, not built");
     #[cfg(windows)]
     wddm();
     #[cfg(feature = "cuda")]

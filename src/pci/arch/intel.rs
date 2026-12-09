@@ -29,6 +29,8 @@ pub enum IntelArch {
     Xe2Lpg,
     /// Xe2-HPG: Arc B-series (Battlemage).
     Xe2Hpg,
+    /// Xe3-LPG: Panther Lake.
+    Xe3Lpg,
 }
 
 impl IntelArch {
@@ -47,7 +49,13 @@ impl IntelArch {
             0x5690..=0x56CF => Self::XeHpg,
             0x0BD0..=0x0BDB => Self::XeHpc,
             0x6420 | 0x64A0 | 0x64B0 => Self::Xe2Lpg,
-            0xE200..=0xE21F => Self::Xe2Hpg,
+            // Arc Pro B65/B70 (0xE222, 0xE223) from Intel's Xe KMD GPU
+            // table (dgpu-docs.intel.com, "Xe KMD Driver GPUs").
+            0xE200..=0xE21F | 0xE222 | 0xE223 => Self::Xe2Hpg,
+            // Panther Lake, same table: Arc B390 (0xB080, 0xB082, 0xB084,
+            // 0xB086), Arc B370 (0xB081, 0xB083, 0xB085, 0xB087), Intel
+            // Graphics (0xB090, 0xB0A0).
+            0xB080..=0xB087 | 0xB090 | 0xB0A0 => Self::Xe3Lpg,
             _ => return None,
         })
     }
@@ -70,6 +78,7 @@ impl IntelArch {
             "PVC" => Self::XeHpc,
             "LNL" => Self::Xe2Lpg,
             "BMG" => Self::Xe2Hpg,
+            "PTL" => Self::Xe3Lpg,
             _ => return None,
         })
     }
@@ -88,6 +97,7 @@ impl IntelArch {
             Self::XeHpc => "Xe-HPC",
             Self::Xe2Lpg => "Xe2-LPG",
             Self::Xe2Hpg => "Xe2-HPG",
+            Self::Xe3Lpg => "Xe3-LPG",
         }
     }
 }
@@ -115,6 +125,10 @@ mod tests {
         assert_eq!(arch(0x56A0), Some(IntelArch::XeHpg)); // Arc A770
         assert_eq!(arch(0x0BD5), Some(IntelArch::XeHpc)); // Max 1550
         assert_eq!(arch(0xE20B), Some(IntelArch::Xe2Hpg)); // Arc B580
+        assert_eq!(arch(0xE223), Some(IntelArch::Xe2Hpg)); // Arc Pro B70
+        assert_eq!(arch(0xB080), Some(IntelArch::Xe3Lpg)); // Arc B390
+        assert_eq!(arch(0xB0A0), Some(IntelArch::Xe3Lpg)); // Intel Graphics
+        assert_eq!(arch(0xB088), None);
         assert_eq!(arch(0x0001), None);
     }
 
@@ -122,5 +136,6 @@ mod tests {
     fn generations_order_oldest_first() {
         assert!(IntelArch::Gen7 < IntelArch::Gen7_5);
         assert!(IntelArch::Gen11 < IntelArch::XeLp);
+        assert!(IntelArch::Xe2Hpg < IntelArch::Xe3Lpg);
     }
 }

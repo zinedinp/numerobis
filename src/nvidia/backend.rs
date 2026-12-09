@@ -6,12 +6,17 @@ use std::sync::Arc;
 use super::driver::NvDriver;
 use super::gpu::cards;
 use super::sys::TESTED_DRIVERS;
+use crate::platform::Support;
 use crate::runtime::Device;
 use crate::runtime::backend::Backend;
 use crate::runtime::error::Result;
 use crate::runtime::os::Fd;
 use crate::runtime::raw::policy::DriverPolicy;
 use crate::runtime::raw::{RawBackend, delegate_backend, registry};
+
+/// Run on an RTX 3080 (Ampere, `sm_86`) under Linux with the open kernel
+/// modules: 620.70.06, and 620.85.02 with `NUMEROBIS_NV_ANY_DRIVER=1`.
+pub const SUPPORT: Support = Support::LINUX_ONLY_TESTED;
 
 /// Driver versions other than [`TESTED_DRIVERS`] are refused unless
 /// `NUMEROBIS_NV_ANY_DRIVER=1`: the RM ABI changes between releases.

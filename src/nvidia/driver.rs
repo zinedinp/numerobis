@@ -134,6 +134,7 @@ impl NvDriver {
             timelines: 1,
             compute: TIMELINE,
             copies: Copies::Engine(TIMELINE),
+            pci: gpu.pci,
         };
         let driver = NvDriver {
             info,

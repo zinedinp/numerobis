@@ -6,10 +6,16 @@ use std::sync::Arc;
 use super::device::CudaDevice;
 use super::driver::CudaDriver;
 use super::probe::{Cuda, CudaVersion, probe as detect};
+use crate::pci::PciAddress;
+use crate::platform::Support;
 use crate::runtime::Device;
 use crate::runtime::backend::Backend;
 use crate::runtime::error::Result;
 use crate::runtime::raw::{RawBackend, delegate_backend, registry};
+
+/// Run on an RTX 2070 SUPER (`sm_75`) under Windows and an RTX 3080
+/// (`sm_86`) under Linux, CUDA 13.5 drivers, 64-bit builds.
+pub const SUPPORT: Support = Support::TESTED;
 
 /// One NVIDIA GPU through CUDA.
 pub struct CudaBackend(RawBackend<CudaDriver>);
@@ -44,11 +50,17 @@ impl CudaBackend {
 /// diagnostics (`examples/probe.rs`). Without a driver: nothing.
 #[must_use]
 pub fn probe() -> Vec<Result<Device>> {
+    probe_except(&[])
+}
+
+/// As [`probe`], without the devices at the addresses in `skip`.
+fn probe_except(skip: &[PciAddress]) -> Vec<Result<Device>> {
     let Cuda::Found { version, devices } = detect() else {
         return Vec::new();
     };
     devices
         .iter()
+        .filter(|d| d.pci.is_none_or(|a| !skip.contains(&a)))
         .map(|d| {
             registry::open_once("cuda", d.ordinal.to_string(), || {
                 Ok(Arc::new(CudaBackend::open(d, version)?) as Arc<dyn Backend>)
@@ -58,6 +70,16 @@ pub fn probe() -> Vec<Result<Device>> {
 }
 
 /// Every device that opens through CUDA.
+#[must_use]
 pub fn open_all() -> Vec<Device> {
-    probe().into_iter().filter_map(Result::ok).collect()
+    open_except(&[])
+}
+
+/// Every device that opens through CUDA, but those at the addresses in
+/// `skip` (opened by the raw path already): [`Device::all`].
+pub(crate) fn open_except(skip: &[PciAddress]) -> Vec<Device> {
+    probe_except(skip)
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect()
 }

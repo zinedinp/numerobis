@@ -30,7 +30,7 @@
 //! - `module`: the kernels, cubin or PTX;
 //! - `timeline`: the stream and its events;
 //! - `driver`: the raw core's driver;
-//! - [`backend`]: `CudaBackend`, probing.
+//! - `backend`: `CudaBackend`, probing (64-bit builds).
 
 mod api;
 #[cfg(target_pointer_width = "64")]
@@ -54,7 +54,7 @@ mod table;
 mod tests;
 #[cfg(target_pointer_width = "64")]
 mod timeline;
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 mod toolkit;
 
 #[cfg(target_pointer_width = "64")]

@@ -560,6 +560,10 @@ impl<D: Driver> Backend for RawBackend<D> {
         &self.driver.info().features
     }
 
+    fn pci_address(&self) -> Option<crate::pci::PciAddress> {
+        self.driver.info().pci
+    }
+
     fn alloc(&self, bytes: usize) -> Result<BufId> {
         let m = self.driver.alloc(bytes as u64, MemKind::Device)?;
         let (addr, size) = (self.driver.addr(&m), self.driver.size(&m));

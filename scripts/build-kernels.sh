@@ -7,15 +7,16 @@
 #   scripts/build-kernels.sh --check   rebuild into a temp dir, fail if kernels/bin differs
 #
 # Needs: clang (amdgcn, nvptx, spirv64, riscv32 targets) and lld, ptxas for
-# cubins, glslc (Vulkan SDK) for kernels/vulkan, spirv-val (optional). Intel
-# Gen ISA via ocloc is added once ocloc is available; until then Intel loads
-# the SPIR-V. Environment: CLANG, PTXAS, GLSLC.
+# cubins, ocloc (Intel compute-runtime) for Intel zebins, glslc (Vulkan SDK)
+# for kernels/vulkan, spirv-val (optional). Environment: CLANG, PTXAS,
+# OCLOC, GLSLC.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 CLANG=${CLANG:-clang}
 PTXAS=${PTXAS:-ptxas}
 GLSLC=${GLSLC:-glslc}
+OCLOC=${OCLOC:-ocloc}
 
 # The specific targets, and one generic code object per family for the rest
 # of it (loaded by the raw `amd` backend):
@@ -27,6 +28,24 @@ GLSLC=${GLSLC:-glslc}
 #   gfx12-generic    RDNA 4 (gfx1201)
 AMD_ARCHS=(gfx908 gfx90a gfx942 gfx950 gfx1100 gfx1200
     gfx9-generic gfx9-4-generic gfx10-1-generic gfx10-3-generic gfx11-generic gfx12-generic)
+# Intel zebins for the raw `intel` backend (src/intel/program), by ocloc
+# device name (check with `ocloc ids <name>`; ocloc versions that don't know
+# one are skipped with a warning):
+#   tgllp           Tiger Lake (Xe-LP, 12.0)
+#   adl-s adl-p     Alder Lake S / P (Xe-LP, 12.0)
+#   dg2             Alchemist (Xe-HPG, 12.55)
+#   mtl-u mtl-h     Meteor Lake (Xe-LPG, 12.70 / 12.71)
+#   arl-h           Arrow Lake H (Xe-LPG, 12.74)
+#   bmg             Battlemage (Xe2-HPG, 20.01)
+#   lnl-m           Lunar Lake (Xe2-LPG, 20.04)
+#   ptl-h ptl-u     Panther Lake (Xe3, 30.x)
+# build.rs lists the same names (INTEL_DEVICES): keep both in step.
+INTEL_DEVICES=(tgllp adl-s adl-p dg2 mtl-u mtl-h arl-h bmg lnl-m ptl-h ptl-u)
+# Kernels whose source never calls nb_fma (only nb_math.h, used by image.cl,
+# and nb_emulated.h's nb_mma, used by nb_gemm_f, do). Their float math must
+# not be contracted into a float `mad`; integer `mad` is exact and allowed.
+INTEL_NO_FMA=(nb_convert nb_int_convert nb_nvfp4_tensor_scale nb_quantize nb_dequantize nb_absmax_block nb_gemm_i)
+
 # sm_75 (Turing) only for the `cuda` backend; the raw path starts at sm_80.
 NV_ARCHS=(sm_75 sm_80 sm_89 sm_90 sm_100 sm_120)
 # Kept as PTX too: the `cuda` backend lets the driver JIT it on a GPU with
@@ -81,6 +100,44 @@ else
 fi
 
 "$CLANG" "${common[@]}" -target spirv64 -c "$src" -o "$out/spirv/emulated.spv"
+
+# Intel: stateless A64 buffers only (-cl-intel-greater-than-4GB-buffer-required);
+# the loader rejects stateful and bindless ones. ocloc splits -options at
+# spaces, so it runs in $root with relative include paths.
+if command -v "$OCLOC" >/dev/null; then
+    mkdir -p "$out/intel"
+    ocl_options="-I kernels/include -cl-std=CL2.0 -cl-fp32-correctly-rounded-divide-sqrt -cl-intel-greater-than-4GB-buffer-required"
+    "$OCLOC" --version >"$out/intel/ocloc.version" 2>&1
+    for d in "${INTEL_DEVICES[@]}"; do
+        if ! "$OCLOC" ids "$d" >/dev/null 2>&1; then
+            echo "warning: $OCLOC does not know device $d, skipping it" >&2
+            continue
+        fi
+        work=$(mktemp -d)
+        (cd "$root" && "$OCLOC" compile -file kernels/src/all.cl -device "$d" -options "$ocl_options" \
+            -out_dir "$work" -output emulated -output_no_suffix)
+        mv "$work/emulated.bin" "$out/intel/$d-emulated.bin"
+        # No float mad (fused multiply-add) where the source has no nb_fma.
+        # TODO: the dump's file names and IGA's operand syntax (`:f`, `:hf`,
+        # `:df` float types) are not checked against real ocloc output yet;
+        # a missing dump fails the build rather than passing silently.
+        "$OCLOC" disasm -file "$out/intel/$d-emulated.bin" -device "$d" -dump "$work/asm" >/dev/null
+        for k in "${INTEL_NO_FMA[@]}"; do
+            mapfile -t asm < <(find "$work/asm" -name "*$k*.asm")
+            if ((${#asm[@]} == 0)); then
+                echo "error: $d: no disassembly of $k in $work/asm" >&2
+                exit 1
+            fi
+            if grep -E '(^|[^.[:alnum:]_])mad([^[:alnum:]_]|$).*:(f|hf|df)([^[:alnum:]_]|$)' "${asm[@]}" >&2; then
+                echo "error: $d: $k contracts float math into mad" >&2
+                exit 1
+            fi
+        done
+        rm -rf "$work"
+    done
+else
+    echo "warning: $OCLOC not found, skipping Intel zebins" >&2
+fi
 
 # Matrix engines through Vulkan cooperative matrices (kernels/vulkan): one
 # SPIR-V per input / accumulator type, as examples/matrix_probe runs them.

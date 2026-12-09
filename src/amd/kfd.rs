@@ -82,6 +82,18 @@ pub struct Node {
 }
 
 impl Node {
+    /// The PCI address from `domain` and `location_id`; `None` when the
+    /// topology has no location (0 is the host bridge, never a GPU).
+    #[must_use]
+    pub fn pci(&self) -> Option<crate::pci::PciAddress> {
+        (self.location_id != 0).then_some(crate::pci::PciAddress {
+            domain: self.domain,
+            bus: ((self.location_id >> 8) & 0xff) as u8,
+            device: ((self.location_id >> 3) & 0x1f) as u8,
+            function: (self.location_id & 7) as u8,
+        })
+    }
+
     /// From a `properties` file; `None` for a CPU node or a GPU without
     /// the fields a queue needs.
     #[must_use]
@@ -675,6 +687,8 @@ mod tests {
             (4_186_112, 8192, 12288, 4096)
         );
         assert_eq!(q.cwsr_buffer(), 4_198_400);
+        // location_id 1024: bus 4, device 0, function 0.
+        assert_eq!(n.pci().unwrap().to_string(), "0000:04:00.0");
         // A kernel that counts otherwise is refused, not guessed at.
         let other = Node {
             cwsr_size: 4_190_208,
