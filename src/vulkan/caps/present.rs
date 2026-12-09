@@ -81,6 +81,32 @@ pub const PRESENT_WAIT2: Spec = Spec {
     )],
 };
 
+const MAINTENANCE1: &[&str] = &["swapchainMaintenance1"];
+
+pub const SWAPCHAIN_MAINTENANCE1: Spec = Spec {
+    area: AREA,
+    support: Support::LINUX_TESTED,
+    needs: &[],
+    name: "swapchain_maintenance1",
+    doc: "a fence per present (old swapchains go without an idle device), \
+          releasing acquired images, switching present modes and scaling \
+          without a new swapchain, and image memory on first acquire \
+          (needs the instance extensions VK_KHR_surface_maintenance1 or \
+          VK_EXT_surface_maintenance1 and VK_KHR_get_surface_capabilities2)",
+    routes: &[
+        ext(
+            c"VK_KHR_swapchain_maintenance1",
+            Some(Chain::SwapchainMaintenance1),
+            MAINTENANCE1,
+        ),
+        ext(
+            c"VK_EXT_swapchain_maintenance1",
+            Some(Chain::SwapchainMaintenance1),
+            MAINTENANCE1,
+        ),
+    ],
+};
+
 pub const HDR_METADATA: Spec = Spec {
     area: AREA,
     support: Support::WINDOWS_TESTED,

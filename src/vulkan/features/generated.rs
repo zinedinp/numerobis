@@ -108,6 +108,8 @@ pub enum Chain {
     PresentWait,
     /// `VkPhysicalDevicePresentWait2FeaturesKHR` (`VK_KHR_present_wait2`).
     PresentWait2,
+    /// `VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR` (`VK_KHR_swapchain_maintenance1`, `VK_EXT_swapchain_maintenance1`).
+    SwapchainMaintenance1,
     /// `VkPhysicalDeviceGlobalPriorityQueryFeatures`: core 1.4, before that `VK_KHR_global_priority`, `VK_EXT_global_priority_query`; part of `Vulkan14` from 1.4.
     GlobalPriorityQuery,
     /// `VkPhysicalDeviceAccelerationStructureFeaturesKHR` (`VK_KHR_acceleration_structure`).
@@ -188,6 +190,7 @@ impl Chain {
         Self::PresentId2,
         Self::PresentWait,
         Self::PresentWait2,
+        Self::SwapchainMaintenance1,
         Self::GlobalPriorityQuery,
         Self::AccelerationStructure,
         Self::RayTracingPipeline,
@@ -256,6 +259,7 @@ impl Chain {
             Self::PresentId2 => 1_000_479_002,
             Self::PresentWait => 1_000_248_000,
             Self::PresentWait2 => 1_000_480_001,
+            Self::SwapchainMaintenance1 => 1_000_275_000,
             Self::GlobalPriorityQuery => 1_000_388_000,
             Self::AccelerationStructure => 1_000_150_013,
             Self::RayTracingPipeline => 1_000_347_000,
@@ -329,6 +333,7 @@ impl Chain {
             Self::PresentId2 => "VkPhysicalDevicePresentId2FeaturesKHR",
             Self::PresentWait => "VkPhysicalDevicePresentWaitFeaturesKHR",
             Self::PresentWait2 => "VkPhysicalDevicePresentWait2FeaturesKHR",
+            Self::SwapchainMaintenance1 => "VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR",
             Self::GlobalPriorityQuery => "VkPhysicalDeviceGlobalPriorityQueryFeatures",
             Self::AccelerationStructure => "VkPhysicalDeviceAccelerationStructureFeaturesKHR",
             Self::RayTracingPipeline => "VkPhysicalDeviceRayTracingPipelineFeaturesKHR",
@@ -402,6 +407,7 @@ impl Chain {
             Self::PresentId2 => PRESENT_ID2_FIELDS,
             Self::PresentWait => PRESENT_WAIT_FIELDS,
             Self::PresentWait2 => PRESENT_WAIT2_FIELDS,
+            Self::SwapchainMaintenance1 => SWAPCHAIN_MAINTENANCE1_FIELDS,
             Self::GlobalPriorityQuery => GLOBAL_PRIORITY_QUERY_FIELDS,
             Self::AccelerationStructure => ACCELERATION_STRUCTURE_FIELDS,
             Self::RayTracingPipeline => RAY_TRACING_PIPELINE_FIELDS,
@@ -974,6 +980,8 @@ const PRESENT_WAIT_FIELDS: &[Field] = &[f("presentWait")];
 
 const PRESENT_WAIT2_FIELDS: &[Field] = &[f("presentWait2")];
 
+const SWAPCHAIN_MAINTENANCE1_FIELDS: &[Field] = &[f("swapchainMaintenance1")];
+
 const GLOBAL_PRIORITY_QUERY_FIELDS: &[Field] = &[f("globalPriorityQuery")];
 
 const ACCELERATION_STRUCTURE_FIELDS: &[Field] = &[
@@ -1395,8 +1403,26 @@ pub(super) const DEPENDS: &[(&CStr, Depends)] = &[
         Depends::Version(ApiVersion::V1_1),
     ),
     (
+        c"VK_EXT_surface_maintenance1",
+        Depends::All(&[
+            Depends::Extension(c"VK_KHR_surface"),
+            Depends::Extension(c"VK_KHR_get_surface_capabilities2"),
+        ]),
+    ),
+    (
         c"VK_EXT_swapchain_colorspace",
         Depends::Extension(c"VK_KHR_surface"),
+    ),
+    (
+        c"VK_EXT_swapchain_maintenance1",
+        Depends::All(&[
+            Depends::Extension(c"VK_KHR_swapchain"),
+            Depends::Extension(c"VK_EXT_surface_maintenance1"),
+            Depends::Any(&[
+                Depends::Extension(c"VK_KHR_get_physical_device_properties2"),
+                Depends::Version(ApiVersion::V1_1),
+            ]),
+        ]),
     ),
     (
         c"VK_EXT_texture_compression_astc_hdr",
@@ -1824,7 +1850,25 @@ pub(super) const DEPENDS: &[(&CStr, Depends)] = &[
     ),
     (c"VK_KHR_storage_buffer_storage_class", Depends::All(&[])),
     (c"VK_KHR_surface", Depends::All(&[])),
+    (
+        c"VK_KHR_surface_maintenance1",
+        Depends::All(&[
+            Depends::Extension(c"VK_KHR_surface"),
+            Depends::Extension(c"VK_KHR_get_surface_capabilities2"),
+        ]),
+    ),
     (c"VK_KHR_swapchain", Depends::Extension(c"VK_KHR_surface")),
+    (
+        c"VK_KHR_swapchain_maintenance1",
+        Depends::All(&[
+            Depends::Extension(c"VK_KHR_swapchain"),
+            Depends::Extension(c"VK_KHR_surface_maintenance1"),
+            Depends::Any(&[
+                Depends::Extension(c"VK_KHR_get_physical_device_properties2"),
+                Depends::Version(ApiVersion::V1_1),
+            ]),
+        ]),
+    ),
     (
         c"VK_KHR_synchronization2",
         Depends::Any(&[

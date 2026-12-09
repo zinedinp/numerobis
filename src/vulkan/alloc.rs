@@ -154,6 +154,37 @@ impl Usage {
             (Self::Transient, _) => &[LAZY, VRAM],
         }
     }
+
+    /// [`waterfall`](Self::waterfall), and with `non_coherent` a host that
+    /// flushes and invalidates itself (to `nonCoherentAtomSize`) gets
+    /// cached memory that isn't `HOST_COHERENT` for
+    /// [`Readback`](Self::Readback) before uncached memory: where a GPU's
+    /// only cached types are not coherent (Mali, Adreno), reading
+    /// write-combined memory back is the slow path. Every other usage
+    /// keeps its waterfall.
+    #[must_use]
+    pub const fn waterfall_with(self, over_budget: bool, non_coherent: bool) -> &'static [Want] {
+        const CACHED: Want = Want {
+            has: HOST | flags::HOST_CACHED,
+            lacks: 0,
+        };
+        const CACHED_ANY: Want = Want {
+            has: flags::HOST_VISIBLE | flags::HOST_CACHED,
+            lacks: 0,
+        };
+        const HOST_ONLY: Want = Want {
+            has: HOST,
+            lacks: flags::DEVICE_LOCAL,
+        };
+        const MAPPED: Want = Want {
+            has: HOST,
+            lacks: 0,
+        };
+        match (self, non_coherent) {
+            (Self::Readback, true) => &[CACHED, CACHED_ANY, HOST_ONLY, MAPPED],
+            _ => self.waterfall(over_budget),
+        }
+    }
 }
 
 /// The memory types among `type_bits` (`VkMemoryRequirements::
@@ -188,6 +219,29 @@ pub fn types_for(
     usage: Usage,
     over_budget: bool,
 ) -> TypeOrder {
+    types_for_with(type_flags, type_bits, usage, over_budget, false)
+}
+
+/// [`types_for`] over [`Usage::waterfall_with`]: with `non_coherent`, the
+/// host flushes and invalidates mapped memory itself, and
+/// [`Usage::Readback`] may land in cached memory that isn't coherent.
+///
+/// ```
+/// use numerobis::vulkan::alloc::{Usage, types_for_with};
+/// use numerobis::vulkan::memory::flags::*;
+///
+/// let types = [DEVICE_LOCAL, HOST_VISIBLE | HOST_COHERENT, HOST_VISIBLE | HOST_CACHED];
+/// assert_eq!(types_for_with(types, 0b111, Usage::Readback, false, false), [1]);
+/// assert_eq!(types_for_with(types, 0b111, Usage::Readback, false, true), [2, 1]);
+/// ```
+#[must_use]
+pub fn types_for_with(
+    type_flags: impl IntoIterator<Item = u32>,
+    type_bits: u32,
+    usage: Usage,
+    over_budget: bool,
+    non_coherent: bool,
+) -> TypeOrder {
     let mut all = [0u32; 32];
     let mut count = 0;
     for (slot, flags) in all.iter_mut().zip(type_flags) {
@@ -199,7 +253,7 @@ pub fn types_for(
         len: 0,
     };
     let mut taken = 0u32;
-    for step in usage.waterfall(over_budget) {
+    for step in usage.waterfall_with(over_budget, non_coherent) {
         let lazy = if step.has & flags::LAZILY_ALLOCATED == 0 {
             flags::LAZILY_ALLOCATED
         } else {
@@ -222,11 +276,24 @@ impl Memory {
     /// [`types_for`] over this device's types.
     #[must_use]
     pub fn types_for(&self, type_bits: u32, usage: Usage, over_budget: bool) -> TypeOrder {
-        types_for(
+        self.types_for_with(type_bits, usage, over_budget, false)
+    }
+
+    /// [`types_for_with`] over this device's types.
+    #[must_use]
+    pub fn types_for_with(
+        &self,
+        type_bits: u32,
+        usage: Usage,
+        over_budget: bool,
+        non_coherent: bool,
+    ) -> TypeOrder {
+        types_for_with(
             self.types.iter().map(|t| t.flags),
             type_bits,
             usage,
             over_budget,
+            non_coherent,
         )
     }
 }
@@ -350,6 +417,11 @@ pub struct Block {
     free: Vec<(u64, u64)>,
     /// Ranges in use, by offset: size and tiling.
     used: BTreeMap<u64, (u64, Tiling)>,
+    /// The largest `free` region's length, kept current so a block that
+    /// can't fit a range says so without a walk.
+    largest: u64,
+    /// Bytes in `used`.
+    in_use: u64,
 }
 
 impl Block {
@@ -366,13 +438,15 @@ impl Block {
                 Vec::new()
             },
             used: BTreeMap::new(),
+            largest: size,
+            in_use: 0,
         }
     }
 
     /// The offset of a new range of `size` bytes, or `None` if no free
     /// region fits it (or `size` is 0).
     pub fn alloc(&mut self, size: u64, align: u64, tiling: Tiling) -> Option<u64> {
-        if size == 0 {
+        if size == 0 || size > self.largest {
             return None;
         }
         let align = align.max(1);
@@ -398,6 +472,10 @@ impl Block {
             }
         }
         self.used.insert(start, (size, tiling));
+        self.in_use += size;
+        if len == self.largest {
+            self.largest = self.free.iter().map(|&(_, len)| len).max().unwrap_or(0);
+        }
         Some(start)
     }
 
@@ -454,6 +532,7 @@ impl Block {
     /// starts there.
     pub fn free(&mut self, offset: u64) -> Option<u64> {
         let (size, _) = self.used.remove(&offset)?;
+        self.in_use -= size;
         let at = self.free.partition_point(|&(o, _)| o < offset);
         self.free.insert(at, (offset, size));
         if let Some(&(next, next_len)) = self.free.get(at + 1)
@@ -467,8 +546,11 @@ impl Block {
             if prev + prev_len == offset {
                 self.free[at - 1].1 += self.free[at].1;
                 self.free.remove(at);
+                self.largest = self.largest.max(self.free[at - 1].1);
+                return Some(size);
             }
         }
+        self.largest = self.largest.max(self.free[at].1);
         Some(size)
     }
 
@@ -487,14 +569,15 @@ impl Block {
     /// Bytes in use.
     #[must_use]
     pub fn used(&self) -> u64 {
-        self.used.values().map(|&(len, _)| len).sum()
+        self.in_use
     }
 
     /// The largest free region: a range larger than this can't fit
-    /// (alignment and granularity can make the limit lower).
+    /// (alignment and granularity can make the limit lower). Kept as
+    /// ranges come and go, so asking costs nothing.
     #[must_use]
     pub fn largest_free(&self) -> u64 {
-        self.free.iter().map(|&(_, len)| len).max().unwrap_or(0)
+        self.largest
     }
 
     /// The free `(offset, len)` regions, by offset.
@@ -641,6 +724,91 @@ mod tests {
         assert_eq!(m.types_for(all, Usage::Device, true), [2, 3, 0, 1, 4]);
         assert_eq!(m.types_for(all, Usage::Upload, true), [2, 3, 4]);
         assert_eq!(m.types_for(all, Usage::Staging, true), [2, 3, 4]);
+    }
+
+    /// A Mali: unified memory, the cached type isn't coherent.
+    #[test]
+    fn readback_takes_cached_memory_that_is_not_coherent_only_when_asked() {
+        let hv = flags::HOST_VISIBLE;
+        let m = memory(
+            &[(8 << 30, true)],
+            &[
+                (DL | HOST, 0),
+                (DL | hv | flags::HOST_CACHED, 0),
+                (DL | flags::LAZILY_ALLOCATED, 0),
+            ],
+        );
+        assert_eq!(m.types_for(0b111, Usage::Readback, false), [0]);
+        assert_eq!(
+            m.types_for_with(0b111, Usage::Readback, false, true),
+            [1, 0]
+        );
+        // Coherent cached memory still goes first, and nothing else moves.
+        let a = arc();
+        assert_eq!(
+            a.types_for_with(0b1_1111, Usage::Readback, false, true),
+            [3, 2, 4]
+        );
+        for usage in [
+            Usage::Device,
+            Usage::Upload,
+            Usage::Staging,
+            Usage::Transient,
+        ] {
+            for over in [false, true] {
+                assert_eq!(
+                    m.types_for_with(0b111, usage, over, true),
+                    m.types_for(0b111, usage, over)
+                );
+            }
+        }
+    }
+
+    /// The kept largest region and byte count match a walk after every
+    /// step of a long mix of allocations and frees.
+    #[test]
+    fn largest_free_and_used_stay_current() {
+        let mut block = Block::new(1 << 20, 1024);
+        let mut live: Vec<u64> = Vec::new();
+        let mut seed = 0x2545_f491_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..4000 {
+            let r = next();
+            if r % 3 != 0 || live.is_empty() {
+                let size = 1 + next() % 20_000;
+                let align = 1 << (next() % 9);
+                let tiling = if r % 2 == 0 {
+                    Tiling::Linear
+                } else {
+                    Tiling::Optimal
+                };
+                if let Some(at) = block.alloc(size, align, tiling) {
+                    live.push(at);
+                }
+            } else {
+                let i = usize::try_from(next() % live.len() as u64).unwrap();
+                assert!(block.free(live.swap_remove(i)).is_some());
+            }
+            let walk = block
+                .free_regions()
+                .iter()
+                .map(|&(_, len)| len)
+                .max()
+                .unwrap_or(0);
+            assert_eq!(block.largest_free(), walk);
+            let used: u64 = block.used.values().map(|&(len, _)| len).sum();
+            assert_eq!(block.used(), used);
+        }
+        for at in live {
+            block.free(at);
+        }
+        assert!(block.is_empty());
+        assert_eq!(block.largest_free(), 1 << 20);
     }
 
     #[test]

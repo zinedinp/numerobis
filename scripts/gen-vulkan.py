@@ -81,6 +81,7 @@ CHAINS = [
     ("PresentId2", "VkPhysicalDevicePresentId2FeaturesKHR"),
     ("PresentWait", "VkPhysicalDevicePresentWaitFeaturesKHR"),
     ("PresentWait2", "VkPhysicalDevicePresentWait2FeaturesKHR"),
+    ("SwapchainMaintenance1", "VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR"),
     ("GlobalPriorityQuery", "VkPhysicalDeviceGlobalPriorityQueryFeatures"),
     ("AccelerationStructure", "VkPhysicalDeviceAccelerationStructureFeaturesKHR"),
     ("RayTracingPipeline", "VkPhysicalDeviceRayTracingPipelineFeaturesKHR"),
