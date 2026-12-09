@@ -222,17 +222,90 @@ bei `sm_80` an), der Raw-Kern läuft hier also nicht.
     `ReserveGpuVirtualAddress` mit `STATUS_INVALID_PARAMETER` ab; jetzt
     kommt dort vorher `Unsupported`.
   - Geprüft auf x64 und i686 (live).
-- **Noch offen in Schritt 19:**
-  - Allokationen: `CreateAllocation2` braucht Treiberdaten im
-    Herstellerformat. Herstellerneutral geht nur die Standard-Allokation
-    `EXISTINGHEAP` (`D3DKMT_CREATESTANDARDALLOCATION`). Damit danach Map,
-    `MakeResident`, Paging-Fence und Lock.
-  - Context und HW-Queue: brauchen ebenfalls Treiberdaten, also erst mit
-    einem Hersteller-Backend (Phase 8).
-- **Als Nächstes:** die `EXISTINGHEAP`-Allokation, danach die
-  CUDA-Erkennung über `nvcuda.dll` (Driver API von Hand aus der
-  NVIDIA-Doku, zur Laufzeit geladen). Sie liefert Geräte, CC, LUID und
-  PCI, abgeglichen mit WDDM und Vulkan. Danach das `cuda`-Backend.
+- **Allokation ohne Treiberdaten, live auf der NVIDIA (x64 und x86):**
+  - `os/windows/host.rs`: `HostPages` (`VirtualAlloc`, 64-KiB-Regionen).
+  - `os/windows/allocation.rs`: `Allocation::existing_heap` über die
+    Seiten (`STANDARD_ALLOCATION | EXISTING_SYS_MEM`,
+    `D3DKMT_CREATESTANDARDALLOCATION`). Dazu `map` in eine `VaRange`,
+    `make_resident`, `evict` (jeweils mit Paging-Fence) und `lock`
+    (`Locked`, zeigt dieselben Bytes).
+  - Befund: `ExistingHeapData.Size` ist `D3DKMT_SIZE_T`, also
+    zeigergroß; die Struktur hat 24 Byte auf x64 und 12 auf x86. Erst der
+    i686-Lauf hat das gezeigt (die NVIDIA lehnte mit
+    `INVALID_PARAMETER` ab, der Header-Check ebenso).
+  - Der Basic Render Driver kann Existing Heap und Lock, aber kein Map
+    (IoMmu).
+- **Bleibt für Phase 8:** Context und HW-Queue brauchen Treiberdaten im
+  Herstellerformat. Ohne sie gibt es kein GPU-Signal und keine
+  Submission.
+- **CUDA-Erkennung (Feature `cuda`, `src/cuda/`), live:**
+  - `api.rs`: die Driver-API-Aufrufe und `CUdevice_attribute`-Nummern,
+    von Hand aus NVIDIAs Referenz. Seit das Toolkit installiert ist,
+    prüft `declarations_match_cuda_h` sie gegen `cuda.h`
+    (`abi::check_constants_in`, Toolkit-Suche in `cuda/toolkit.rs`:
+    `CUDA_PATH`, sonst das neueste unter `ProgramW6432`), auf x64 und
+    i686. Live: CC 7.5, 40 SMs, Warp 32, PCI 01:00.0, LUID = WDDM-LUID.
+  - `library.rs`: `nvcuda.dll` bzw. `libcuda.so.1` zur Laufzeit.
+  - `device.rs`: `CudaDevice` mit `ComputeCapability` (`sm()`,
+    `tier()`, der Raw-Tier, dessen Cubins dort laufen), PCI, LUID, UUID
+    und TCC. Dazu `bar()` (PCI-Scan nach Adresse), `engine()` (über die
+    PCI-Device-ID, weil 7.5 sowohl TU10x mit als auch TU11x ohne Tensor
+    Cores ist), `matches_wddm` und `matches_vulkan`.
+  - `probe.rs`: `cuda::probe()` liefert `Missing`, `NoInit` (mit
+    `cuGetErrorName`) oder `Found`.
+  - Hier: Treiber CUDA 13.5 (64 Bit). Das 32-Bit-`nvcuda.dll` aus
+    SysWOW64 meldet 13.0 und findet dieselbe Karte.
+  - `examples/probe.rs` zeigt den CUDA-Abschnitt mit `--features cuda`.
+- **Kernels für Turing:** `scripts/build-kernels.sh` baut jetzt auch
+  `sm_75-emulated.cubin` und behält das PTX als
+  `compute_75-emulated.ptx` (`NV_PTX=sm_75`). Hier gebaut mit clang
+  23.1.6 und ptxas 13.5. `tests/binaries.rs` zählt 6 Cubins und prüft die
+  Entry-Points im PTX.
+- **`cuda`-Komfort-Backend, live auf der 2070 SUPER (nur 64 Bit):**
+  - `calls.rs`: die Backend-Aufrufe (Primary Context, Stream, Speicher,
+    Modul, `cuLaunchKernel`, Events) und die `CUresult`-Werte, die es
+    unterscheidet. Alles gegen `cuda.h` geprüft (`calls_match_cuda_h`).
+  - `table.rs`: lädt sie als `Run` neben der Erkennungstabelle
+    (`_v2`-Exporte; `cuFuncGetParamInfo` ist optional, ab 12.4).
+  - `context.rs`: Primary Context (RAII), vor jedem Aufruf
+    `cuCtxSetCurrent`. `check` ordnet zu: `OUT_OF_MEMORY` →
+    `Error::OutOfMemory`, 700 und 714–719 → `DeviceLost`, sonst neu
+    `Error::Cuda(CUresult)`.
+  - `memory.rs`: `cuMemAlloc` für Buffer; Staging ist gepinnter
+    Host-Speicher (`cuMemHostAlloc` PORTABLE|DEVICEMAP) mit
+    Geräteadresse.
+  - `module.rs`: das Cubin der eigenen Major-Version mit der höchsten
+    passenden Minor-Version, sonst ab 7.5 das PTX (JIT). Funktionen
+    werden gecacht, Argumente per `cuFuncGetParamInfo` geprüft (Buffer
+    8 Byte, B32 4 Byte).
+  - `timeline.rs`: ein Stream (`NON_BLOCKING`), ein Ring aus 512
+    Event-Paaren. Ein Slot wird erst wieder benutzt, wenn seine alte
+    Submission fertig ist. `done` über `cuEventQuery`, Zeiten über
+    `cuEventElapsedTime`.
+  - `driver.rs`: `CudaDriver` für den Raw-Kern, wie der Raw-NVIDIA-Pfad
+    (Block 128, eine Timeline, `Copies::Engine(0)`). `backend.rs`:
+    `CudaBackend`, `probe()`/`open_all()` über die Registry.
+    `Device::all` nimmt es auf.
+  - Der Raw-Kern wurde nur erweitert: `runtime/mod.rs` baut `raw` auch
+    mit `cuda`. Am Kern selbst hat sich nichts geändert.
+  - Tests: `tests/cuda.rs` mit 8 Tests (Round-Trip, Timing, 640+
+    Launches durch den Ring, GEMM bit-gleich zum Orakel, Ordnung ohne
+    Warten, 48 MiB mit GPU-Zeit, Wiederöffnen, Placement).
+    `tests/emulated.rs` läuft jetzt auch auf der 2070 SUPER.
+    `ptx_kernels_compile_and_run` testet den PTX-Weg (JIT plus
+    Selbsttest in 0,5 s).
+  - Werte: gemm f32 512³ (Emulated) 4,5 ms ≈ 60 GFLOP/s; 48 MiB Download
+    6 ms GPU-Zeit.
+  - Clippy sauber: x64/i686 Windows, x64/i686/aarch64 Linux (dort mit
+    `nvidia`). Auf aarch64 ist `c_char` vorzeichenlos;
+    `device.rs` wandelt deshalb jetzt portabel um (`byte`).
+- **Offen:**
+  - Mit `nvidia` und `cuda` zusammen erscheint eine Ampere/Ada-Karte
+    unter Linux zweimal in `Device::all` (raw und CUDA). Klären, ob
+    CUDA dort nur Karten ohne Raw-Pfad übernehmen soll.
+  - Das Backend auf Linux und der RTX 3080 testen.
+  - Tier `Nvidia(Sm80…)` steht in den Features, aber der Kern lädt nur
+    Emulated. Ein `mma.sync`-Tier kommt über CUDA zuerst.
 
 ## Phase 5: Herstellerneutrales Windows (D3DKMT)
 

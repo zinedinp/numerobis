@@ -101,10 +101,12 @@ fn clang() -> PathBuf {
     PathBuf::from("clang")
 }
 
-/// The triple, once every header is there; `Err(why)` to skip.
-fn ready(headers: &[&str]) -> Result<&'static str, String> {
+/// The triple, once every header is there (in the system folders or
+/// `extra`); `Err(why)` to skip.
+fn ready(extra: &[PathBuf], headers: &[&str]) -> Result<&'static str, String> {
     let triple = target().ok_or("no clang triple for this target")?;
-    let dirs = include_dirs();
+    let mut dirs = include_dirs();
+    dirs.extend_from_slice(extra);
     if let Some(h) = headers
         .iter()
         .find(|h| !dirs.iter().any(|d| d.join(h).exists()))
@@ -170,7 +172,7 @@ fn complaint(triple: &str, out: &Output) -> String {
 /// `headers` (in order; on Windows `windows.h` first). Skips with a note
 /// when clang, a header or a clang triple for this target is missing.
 pub(crate) fn check(headers: &[&str], pairs: &[(String, u64)]) {
-    report(compare(headers, pairs));
+    report(compare(&[], headers, pairs));
 }
 
 /// Skip, panic or pass, by what a comparison found.
@@ -184,8 +186,12 @@ fn report(found: Result<Result<(), String>, String>) {
 
 /// `Err(why)` when the check cannot run here, `Ok(Err(clang output))`
 /// when a value differs.
-fn compare(headers: &[&str], pairs: &[(String, u64)]) -> Result<Result<(), String>, String> {
-    let triple = ready(headers)?;
+fn compare(
+    extra: &[PathBuf],
+    headers: &[&str],
+    pairs: &[(String, u64)],
+) -> Result<Result<(), String>, String> {
+    let triple = ready(extra, headers)?;
     let mut src = includes(&["stddef.h"], headers);
     for (expr, v) in pairs {
         let _ = writeln!(
@@ -195,7 +201,10 @@ fn compare(headers: &[&str], pairs: &[(String, u64)]) -> Result<Result<(), Strin
         );
     }
     let scratch = Scratch::new()?;
-    let out = clang_on(triple, &scratch.source(&src)?, &["-fsyntax-only"])?;
+    let mut args = vec!["-fsyntax-only".to_string()];
+    args.extend(extra.iter().map(|d| format!("-I{}", d.display())));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = clang_on(triple, &scratch.source(&src)?, &args)?;
     Ok(if out.status.success() {
         Ok(())
     } else {
@@ -255,6 +264,17 @@ pub(crate) fn check_constants(headers: &[&str], want: &[(&str, u64)]) {
     check(headers, &pairs);
 }
 
+/// [`check_constants`] with headers from `dir` as well (`-I`): a
+/// toolkit's own, such as `cuda.h`. Skips without the folder.
+pub(crate) fn check_constants_in(dir: Option<PathBuf>, headers: &[&str], want: &[(&str, u64)]) {
+    let Some(dir) = dir else {
+        eprintln!("skipped: no include folder for {headers:?}");
+        return;
+    };
+    let pairs: Vec<(String, u64)> = want.iter().map(|(c, v)| ((*c).to_string(), *v)).collect();
+    report(compare(&[dir], headers, &pairs));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,11 +293,11 @@ mod tests {
         let (headers, expr, size) = probe();
         let right = [(expr.to_string(), size)];
         let wrong = [(expr.to_string(), size + 1)];
-        match compare(headers, &right) {
+        match compare(&[], headers, &right) {
             Err(skip) => eprintln!("skipped: {skip}"),
             Ok(r) => {
                 assert_eq!(r, Ok(()));
-                let e = compare(headers, &wrong).unwrap().unwrap_err();
+                let e = compare(&[], headers, &wrong).unwrap().unwrap_err();
                 assert!(e.contains(&format!("Rust says {}", size + 1)), "{e}");
             }
         }

@@ -26,7 +26,7 @@ pub(crate) fn check_bits(headers: &[&str], pairs: &[(String, u64)]) {
 }
 
 fn compare(headers: &[&str], pairs: &[(String, u64)]) -> Result<Result<(), String>, String> {
-    let triple = ready(headers)?;
+    let triple = ready(&[], headers)?;
     let scratch = Scratch::new()?;
     let file = scratch.source(&program(headers, pairs))?;
     let syntax = clang_on(triple, &file, &["-fsyntax-only", "-w"])?;

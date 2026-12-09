@@ -27,7 +27,11 @@ GLSLC=${GLSLC:-glslc}
 #   gfx12-generic    RDNA 4 (gfx1201)
 AMD_ARCHS=(gfx908 gfx90a gfx942 gfx950 gfx1100 gfx1200
     gfx9-generic gfx9-4-generic gfx10-1-generic gfx10-3-generic gfx11-generic gfx12-generic)
-NV_ARCHS=(sm_80 sm_89 sm_90 sm_100 sm_120)
+# sm_75 (Turing) only for the `cuda` backend; the raw path starts at sm_80.
+NV_ARCHS=(sm_75 sm_80 sm_89 sm_90 sm_100 sm_120)
+# Kept as PTX too: the `cuda` backend lets the driver JIT it on a GPU with
+# no cubin of its own (any compute capability from 7.5 up).
+NV_PTX=sm_75
 
 check=0
 [[ ${1:-} == --check ]] && check=1
@@ -66,7 +70,11 @@ if command -v "$PTXAS" >/dev/null; then
         # relocation, which the raw loader would have to link.
         "$CLANG" "${common[@]}" -fno-jump-tables -target nvptx64-nvidia-cuda -march="$a" -S "$src" -o "$ptx"
         "$PTXAS" -arch="$a" "$ptx" -o "$out/nvidia/$a-emulated.cubin"
-        rm "$ptx"
+        if [[ $a == "$NV_PTX" ]]; then
+            mv "$ptx" "$out/nvidia/compute_${a#sm_}-emulated.ptx"
+        else
+            rm "$ptx"
+        fi
     done
 else
     echo "warning: $PTXAS not found, skipping NVIDIA cubins" >&2

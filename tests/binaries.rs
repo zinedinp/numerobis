@@ -65,8 +65,25 @@ fn nvidia_cubin() {
             machine::CUDA,
             std::string::ToString::to_string
         ),
-        5
+        6
     );
+}
+
+#[test]
+fn nvidia_ptx() {
+    // The PTX the `cuda` backend hands the driver where no cubin fits:
+    // every kernel-ABI symbol as an entry point.
+    let p =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("kernels/bin/nvidia/compute_75-emulated.ptx");
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert!(text.contains(".target sm_75"), "not compute_75 PTX");
+    for s in SYMBOLS {
+        assert!(
+            text.lines()
+                .any(|l| l.contains(".entry") && l.contains(&format!(" {s}("))),
+            "missing entry point {s}"
+        );
+    }
 }
 
 #[test]

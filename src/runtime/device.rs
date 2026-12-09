@@ -60,8 +60,9 @@ impl Device {
 
     /// Every device the compiled-in backends can open.
     ///
-    /// Every raw backend of the enabled features (`nvidia`, `amd`, `tt`). Devices
-    /// that fail to open are skipped.
+    /// Every raw backend of the enabled features (`nvidia`, `amd`, `tt`),
+    /// then the `cuda` comfort backend. Devices that fail to open are
+    /// skipped.
     #[must_use]
     pub fn all() -> Vec<Device> {
         #[allow(unused_mut)]
@@ -72,6 +73,8 @@ impl Device {
         v.extend(crate::amd::backend::open_all());
         #[cfg(all(feature = "tt", target_os = "linux", target_pointer_width = "64"))]
         v.extend(crate::tt::backend::open_all());
+        #[cfg(all(feature = "cuda", target_pointer_width = "64"))]
+        v.extend(crate::cuda::backend::open_all());
         v
     }
 

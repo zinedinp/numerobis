@@ -18,6 +18,7 @@ pub(crate) mod os;
     feature = "amd",
     feature = "tt",
     feature = "intel",
+    feature = "cuda",
     feature = "mock",
     test
 ))]

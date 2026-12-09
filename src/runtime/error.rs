@@ -38,6 +38,9 @@ pub enum Error {
     /// A Windows kernel-mode thunk (`D3DKMT*`) returned this `NTSTATUS`
     /// (shown in hex, as `0xc0000017`), when no other variant says more.
     NtStatus(i32),
+    /// A CUDA Driver API call (the `cuda` backend) returned this `CUresult`,
+    /// when no other variant says more.
+    Cuda(i32),
 }
 
 impl fmt::Display for Error {
@@ -63,6 +66,7 @@ impl fmt::Display for Error {
             Error::BadBinary(s) => write!(f, "bad kernel binary: {s}"),
             Error::Os(e) => write!(f, "os error {e}"),
             Error::NtStatus(s) => write!(f, "NTSTATUS {:#010x}", s.cast_unsigned()),
+            Error::Cuda(r) => write!(f, "CUresult {r}"),
         }
     }
 }

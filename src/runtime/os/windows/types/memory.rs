@@ -98,6 +98,47 @@ impl AllocationInfo2 {
     }
 }
 
+/// `D3DKMT_STANDARDALLOCATIONTYPE`.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StandardAllocationType {
+    /// Over system memory the process allocated (D3D12's existing heap).
+    ExistingHeap = 1,
+    InternalBackingStore = 2,
+}
+
+impl StandardAllocationType {
+    pub(crate) const fn raw(self) -> u32 {
+        self as u32
+    }
+}
+
+/// `D3DKMT_CREATESTANDARDALLOCATION`: an allocation the kernel describes
+/// for the driver, in place of the vendor's driver data. Goes in
+/// [`CreateAllocation::driver_data`] with [`alloc_flags::STANDARD_ALLOCATION`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CreateStandardAllocation {
+    /// `Type`, a [`StandardAllocationType`].
+    pub(crate) kind: u32,
+    /// The union holding `ExistingHeapData`, whose one member is `Size`:
+    /// the heap's bytes, a `SIZE_T` (12 bytes in all on 32-bit).
+    pub(crate) existing_heap_size: usize,
+    /// `D3DKMT_CREATESTANDARDALLOCATIONFLAGS` (all reserved).
+    pub(crate) flags: u32,
+}
+
+impl CreateStandardAllocation {
+    /// An existing heap of `size` bytes.
+    pub(crate) fn existing_heap(size: usize) -> CreateStandardAllocation {
+        CreateStandardAllocation {
+            kind: StandardAllocationType::ExistingHeap.raw(),
+            existing_heap_size: size,
+            flags: 0,
+        }
+    }
+}
+
 /// `D3DKMT_DESTROYALLOCATION2`.
 #[repr(C)]
 #[derive(Debug)]
@@ -250,6 +291,7 @@ const _: () = {
     let w64 = cfg!(target_pointer_width = "64");
     assert!(size_of::<CreateAllocation>() == if w64 { 72 } else { 44 });
     assert!(size_of::<AllocationInfo2>() == if w64 { 96 } else { 56 });
+    assert!(size_of::<CreateStandardAllocation>() == if w64 { 24 } else { 12 });
     assert!(size_of::<DestroyAllocation2>() == if w64 { 24 } else { 20 });
     assert!(size_of::<Lock2>() == if w64 { 24 } else { 16 });
     assert!(size_of::<Unlock2>() == 8);
@@ -292,6 +334,11 @@ mod tests {
                 gpu_va = "GpuVirtualAddress",
                 priority = "Priority",
                 reserved = "Reserved",
+            },
+            "D3DKMT_CREATESTANDARDALLOCATION" => CreateStandardAllocation {
+                kind = "Type",
+                existing_heap_size = "ExistingHeapData.Size",
+                flags = "Flags",
             },
             "D3DKMT_DESTROYALLOCATION2" => DestroyAllocation2 {
                 device = "hDevice",
@@ -371,6 +418,15 @@ mod tests {
         let pairs = [
             ("sizeof(D3DKMT_CREATEALLOCATIONFLAGS)", 4),
             ("sizeof(D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE)", 8),
+            ("sizeof(D3DKMT_CREATESTANDARDALLOCATIONFLAGS)", 4),
+            (
+                "D3DKMT_STANDARDALLOCATIONTYPE_EXISTINGHEAP",
+                StandardAllocationType::ExistingHeap.raw().into(),
+            ),
+            (
+                "D3DKMT_STANDARDALLOCATIONTYPE_INTERNALBACKINGSTORE",
+                StandardAllocationType::InternalBackingStore.raw().into(),
+            ),
         ];
         check_constants(&HEADERS, &pairs);
     }

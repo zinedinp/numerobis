@@ -23,7 +23,8 @@ and out are `Stream::upload` / `upload_packed` and `Stream::download`.
 | AMD GPU | `amd` | raw: KFD, AQL queue, SDMA queue, doorbells, signals | gfx9 (Vega) ... gfx12 (RDNA 4), CDNA 1 to 4: specific or per-family generic code objects | Emulated | **working**, bit-exact on Radeon 680M (gfx1035); other targets load-checked only |
 | NPUs | `accel`, `xdna` | raw: `accel` subsystem | Intel NPU, AMD XDNA, RK3588, Ethos-U | - | planned |
 | Raspberry Pi | `v3d` | raw: `v3d` | Pi 4/5 | - | planned |
-| Vulkan, CUDA, HIP | `vulkan`, `cuda`, `hip` | comfort (vendor or portable user space) | any | - | planned (the Vulkan feature waterfall for graphics hosts is done, see below) |
+| CUDA | `cuda` | comfort: the CUDA driver library, loaded at run time | NVIDIA from CC 7.5 (Turing): `sm_75`...`sm_120` cubins, else PTX | Emulated | **working** on Windows, bit-exact on RTX 2070 SUPER (sm_75); 64-bit |
+| Vulkan, HIP | `vulkan`, `hip` | comfort (vendor or portable user space) | any | - | planned (the Vulkan feature waterfall for graphics hosts is done, see below) |
 
 "Emulated" is the portable tier: formats are decoded with integer bit logic and
 the math runs in F32 with explicit FMA. It runs on every target. Native matrix
@@ -46,7 +47,8 @@ numerobis = { version = "0.4.0-beta", features = ["nvidia", "amd", "tt"] }
 | `vulkan` | `numerobis::vulkan`: the Vulkan capability waterfall (and later the comfort compute backend) |
 | `directx` | `numerobis::directx`: Direct3D 8 to 12 capabilities, legacy and modern apart |
 | `gl` | `numerobis::gl`: OpenGL and OpenGL ES version and renderer strings, the capability waterfall; no dependencies |
-| `intel`, `xdna`, `v3d`, `accel`, `cuda`, `hip` | reserved, no code yet |
+| `cuda` | `numerobis::cuda`: CUDA driver detection, and on 64-bit builds the `cuda` comfort backend (Windows and Linux, needs NVIDIA's driver at run time, not at build time) |
+| `intel`, `xdna`, `v3d`, `accel`, `hip` | reserved, no code yet |
 
 `vulkan` and `directx` build without each other; a host takes the one it
 needs. With both, `directx::vulkan` converts between them. Both describe

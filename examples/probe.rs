@@ -33,6 +33,8 @@ fn main() {
     println!("nvidia, amd, tt: the raw backends need a 64-bit target, not built");
     #[cfg(windows)]
     wddm();
+    #[cfg(feature = "cuda")]
+    cuda();
     #[cfg(feature = "mock")]
     devices.push(Device::mock());
     if devices.is_empty() {
@@ -46,6 +48,38 @@ fn main() {
         }
         let tiers: Vec<String> = f.tiers.iter().map(|t| t.name()).collect();
         println!("    tiers: {}", tiers.join(" < "));
+    }
+}
+
+/// The CUDA driver and its devices (feature `cuda`), each with the views
+/// it matches.
+#[cfg(feature = "cuda")]
+fn cuda() {
+    let c = numerobis::cuda::probe();
+    println!("cuda: {c}");
+    for d in c.devices() {
+        let at = d.pci.map_or_default(|p| format!(" at {p}"));
+        let luid = d.luid.map_or_default(|l| format!(", LUID {l:#x}"));
+        let tcc = if d.tcc { ", TCC" } else { "" };
+        println!(
+            "  [{}] {} (sm_{}){at}{luid}{tcc}",
+            d.ordinal,
+            d.name,
+            d.compute.sm()
+        );
+        let engine = d
+            .engine()
+            .map_or_else(|| "none known".to_string(), |e| e.to_string());
+        let tier = d
+            .compute
+            .tier()
+            .map_or_default(|t| format!(", raw tier {t:?}"));
+        println!(
+            "    {} SMs, {} MiB, L2 {} KiB, matrix engine {engine}{tier}",
+            d.multiprocessors,
+            d.memory >> 20,
+            d.l2_bytes >> 10
+        );
     }
 }
 

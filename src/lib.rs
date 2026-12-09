@@ -62,6 +62,14 @@
     not(feature = "directx"),
     doc = "| `directx` | feature `directx`: Direct3D 8 to 12 capabilities, legacy and modern apart |"
 )]
+#![cfg_attr(
+    feature = "cuda",
+    doc = "| [`cuda`] | feature `cuda`: the CUDA driver (loaded at run time), its devices with compute capability, LUID and PCI location, matched with WDDM, Vulkan and the PCI scan; on 64-bit builds the `cuda` comfort backend (`CudaBackend`, in `Device::all`) |"
+)]
+#![cfg_attr(
+    not(feature = "cuda"),
+    doc = "| `cuda` | feature `cuda`: CUDA driver detection, matched with WDDM, Vulkan and the PCI scan, and the `cuda` comfort backend |"
+)]
 //! | `mock` | host oracle backend (feature `mock`) |
 //!
 //! ```
@@ -88,6 +96,8 @@ pub mod elem;
 
 pub mod auto_down;
 pub mod auto_up;
+#[cfg(feature = "cuda")]
+pub mod cuda;
 #[cfg(feature = "directx")]
 pub mod directx;
 pub mod engine;

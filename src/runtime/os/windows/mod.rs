@@ -11,12 +11,16 @@
 //! - [`device`]: a device and its paging queue; [`fence`]: monitored
 //!   fences; [`va`]: GPU virtual address ranges. Each destroyed on drop,
 //!   none needing driver data (the same on every vendor).
+//! - [`allocation`]: the existing-heap allocation over [`host`] pages:
+//!   mapped, made resident, locked.
 //! - [`event`]: the Win32 event a wait with a timeout needs.
 
 pub(crate) mod adapter;
+pub(crate) mod allocation;
 pub(crate) mod device;
 pub(crate) mod event;
 pub(crate) mod fence;
+pub(crate) mod host;
 pub(crate) mod kmt;
 pub(crate) mod types;
 pub(crate) mod va;

@@ -18,7 +18,7 @@ use crate::runtime::error::{Error, Result};
 pub(crate) mod status;
 pub(crate) mod table;
 
-pub(crate) use status::check;
+pub(crate) use status::{check, check_alloc, check_pending};
 pub(crate) use table::Kmt;
 
 /// A `D3DKMT*` thunk: `NTSTATUS APIENTRY f(T *)`.
