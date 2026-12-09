@@ -144,3 +144,12 @@ pub const SPARSE_RESIDENCY: Spec = Spec {
         "sparseResidencyAliased",
     ])],
 };
+
+pub const SPARSE_IMAGE_2D: Spec = Spec {
+    area: AREA,
+    support: Support::TESTED,
+    needs: &[],
+    name: "sparse_image_2d",
+    doc: "2D images partly resident, tile by tile (sparse virtual texturing); no sparse buffers or aliasing",
+    routes: &[core10(&["sparseBinding", "sparseResidencyImage2D"])],
+};

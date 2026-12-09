@@ -160,6 +160,7 @@ capabilities! {
     MemoryBudget => memory::MEMORY_BUDGET,
     HostImageCopy => memory::HOST_IMAGE_COPY,
     SparseResidency => memory::SPARSE_RESIDENCY,
+    SparseImage2D => memory::SPARSE_IMAGE_2D,
     // Shader.
     Int16 => shader::INT16,
     Int64 => shader::INT64,
